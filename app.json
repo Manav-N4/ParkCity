@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "parkcity",
+    "name": "ParkCity",
     "slug": "parkcity",
     "scheme": "parkcity",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/app-icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
@@ -13,9 +13,8 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#F6E8CF",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
@@ -28,10 +27,10 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/icon.png",
-          "imageWidth": 200,
+          "image": "./assets/splash-mark.png",
+          "imageWidth": 120,
           "resizeMode": "contain",
-          "backgroundColor": "#FFFFFF"
+          "backgroundColor": "#FAF6EE"
         }
       ],
       "expo-sqlite",
@@ -40,7 +39,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "ParkCity does not access your gallery for claim photos.",
+          "photosPermission": "ParkCity uses a photo only when you choose one for a parking listing.",
           "cameraPermission": "ParkCity needs camera access to photograph the parking spot.",
           "microphonePermission": false
         }

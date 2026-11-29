@@ -46,3 +46,4 @@ yarn-error.*
 supabase/.temp
 
 design_reference/
+design-reference/

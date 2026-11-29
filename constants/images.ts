@@ -11,7 +11,18 @@ export const destinationImages = {
   vidhanaSoudha: require('../assets/destinations/Vidhana-Soudha.jpg'),
 };
 
-export const brandImages = {
-  cityIllustration: require('../assets/parkcity-footer.png'),
-  logo: require('../assets/icon.png'),
+// Welcome and sign-in artwork.
+export const onboardingImages = {
+  welcomeBackground: require('../assets/onboarding/welcome-bg.png'),
+  // Edges fade into ONBOARDING_LOGIN_BACKGROUND.
+  loginIllustration: require('../assets/onboarding/login-illustration.png'),
+  // Transparent version of the full logo (mark, wordmark and tagline).
+  logo: require('../assets/onboarding/parkcity-logo.png'),
 };
+
+export const ONBOARDING_LOGO_ASPECT_RATIO = 1548 / 928;
+export const ONBOARDING_ILLUSTRATION_ASPECT_RATIO = 1354 / 1161;
+export const ONBOARDING_WELCOME_ASPECT_RATIO = 852 / 1846;
+
+// Matches the edge colour of the sign-in illustration so it blends in.
+export const ONBOARDING_LOGIN_BACKGROUND = '#F9EFE2';

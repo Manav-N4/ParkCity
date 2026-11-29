@@ -1,22 +1,73 @@
 
-import { useState } from 'react';
+import { getErrorMessage } from '../lib/errorMessage';
+import { useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  TouchableOpacity,
+  Linking,
+  ScrollView,
   StyleSheet,
-  ActivityIndicator,
+  Text,
+  View,
+  useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { RootStackParamList } from '../App';
 import type { ParkingSpot } from '../types/parking';
 
 import { useTheme } from '../contexts/ThemeContext';
 import { useDialog } from '../contexts/DialogContext';
-import { spacing, fontWeight, radius } from '../constants/tokens';
+import {
+  colors as lightColors,
+  fontWeight,
+  letterSpacing,
+  radius,
+  shadow,
+  spacing,
+  typography,
+} from '../constants/tokens';
+import {
+  ONBOARDING_WELCOME_ASPECT_RATIO,
+  onboardingImages,
+} from '../constants/images';
+import PrimaryButton from '../components/ui/PrimaryButton';
+
+const TERMS_URL = 'https://park-city.in/terms';
+const PRIVACY_URL = 'https://park-city.in/privacy';
+
+type Reason = {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  detail: string;
+};
+
+const REASONS: Reason[] = [
+  {
+    icon: 'navigate-outline',
+    title: 'Find parking near you',
+    detail: 'See the closest spots first.',
+  },
+  {
+    icon: 'checkmark-circle-outline',
+    title: 'Confirm your arrival',
+    detail: 'Check in only when you are at the spot.',
+  },
+  {
+    icon: 'shield-checkmark-outline',
+    title: 'Private by design',
+    detail:
+      "Used only while you use ParkCity. It isn't saved to your account and we never sell it. Nearby search uses Google Maps.",
+  },
+];
+
+function openExternal(url: string) {
+  Linking.openURL(url).catch(() => {});
+}
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
@@ -53,7 +104,10 @@ function isPostLoginDestination(
 }
 
 export default function ConsentScreen() {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const { showDialog } = useDialog();
   const navigation = useNavigation<Nav>();
 
@@ -107,9 +161,7 @@ export default function ConsentScreen() {
         type: 'error',
         title: 'Something went wrong',
         message:
-          error instanceof Error
-            ? error.message
-            : 'Could not save your consent. Please try again.',
+          getErrorMessage(error, 'Could not save your consent. Please try again.'),
       });
 
       setLoading(false);
@@ -117,88 +169,236 @@ export default function ConsentScreen() {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={styles.iconRow}>
-        <Text style={styles.icon}>🅿️</Text>
-      </View>
+    <View style={styles.container}>
+      {/* Silk waves from the welcome artwork (light theme only: the artwork
+          is light), faded into the screen background. */}
+      {!isDark && (
+        <View style={styles.silk} pointerEvents="none">
+          <Image
+            source={onboardingImages.welcomeBackground}
+            style={{
+              width: windowWidth,
+              height: windowWidth / ONBOARDING_WELCOME_ASPECT_RATIO,
+            }}
+            contentFit="cover"
+            accessible={false}
+          />
+          <LinearGradient
+            colors={['rgba(250,246,238,0)', colors.background]}
+            locations={[0.2, 1]}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+      )}
 
-      <Text style={[styles.title, { color: colors.text }]}>
-        Before you start
-      </Text>
-
-      <Text style={[styles.body, { color: colors.textSecondary }]}>
-        Park City uses your location to show nearby parking and confirm when
-        you arrive at a spot.{'\n\n'}
-        Your location is never stored or shared with third parties.
-      </Text>
-
-      <TouchableOpacity
-        style={[
-          styles.btn,
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.content,
           {
-            backgroundColor: colors.primary,
-            opacity: loading ? 0.7 : 1,
+            paddingTop: insets.top + spacing.xl,
+            paddingBottom: insets.bottom + spacing.lg,
           },
         ]}
-        onPress={() => void accept()}
-        activeOpacity={0.85}
-        disabled={loading}
+        showsVerticalScrollIndicator={false}
       >
-        {loading ? (
-          <ActivityIndicator color="#FFFFFF" />
-        ) : (
-          <Text style={styles.btnText}>
-            I understand — Continue
-          </Text>
-        )}
-      </TouchableOpacity>
+        <View style={styles.main}>
+          <View style={styles.iconHalo}>
+            <View style={styles.iconCircle}>
+              <Ionicons
+                name="location"
+                size={40}
+                color={colors.goldDeep}
+              />
+            </View>
+          </View>
 
-      <Text style={[styles.hint, { color: colors.textSecondary }]}>
-        By continuing you agree to our Privacy Policy and Terms of Use.
-      </Text>
+          <Text style={styles.title} accessibilityRole="header">
+            Before you start
+          </Text>
+
+          <Text style={styles.subtitle}>
+            ParkCity needs your location for a few things.
+          </Text>
+
+          <View style={styles.card}>
+            {REASONS.map((reason, index) => (
+              <View
+                key={reason.title}
+                style={[
+                  styles.reason,
+                  index > 0 && styles.reasonDivider,
+                ]}
+                accessible
+                accessibilityLabel={`${reason.title}. ${reason.detail}`}
+              >
+                <View style={styles.reasonIcon}>
+                  <Ionicons
+                    name={reason.icon}
+                    size={20}
+                    color={colors.primaryDeep}
+                  />
+                </View>
+
+                <View style={styles.reasonText}>
+                  <Text style={styles.reasonTitle}>{reason.title}</Text>
+                  <Text style={styles.reasonDetail}>{reason.detail}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.footer}>
+          <PrimaryButton
+            title="Continue"
+            loading={loading}
+            onPress={() => void accept()}
+          />
+
+          <Text style={styles.note}>
+            By continuing, you agree to our{' '}
+            <Text
+              style={styles.noteLink}
+              onPress={() => openExternal(TERMS_URL)}
+              accessibilityRole="link"
+            >
+              Terms of Use
+            </Text>
+            {' and '}
+            <Text
+              style={styles.noteLink}
+              onPress={() => openExternal(PRIVACY_URL)}
+              accessibilityRole="link"
+            >
+              Privacy Policy
+            </Text>
+            .
+          </Text>
+        </View>
+      </ScrollView>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    padding: spacing.xl,
-    justifyContent: 'center',
-  },
-  iconRow: {
-    alignItems: 'center',
-    marginBottom: spacing.xl,
-  },
-  icon: {
-    fontSize: 56,
-  },
-  title: {
-    fontSize: 26,
-    fontWeight: fontWeight.bold,
-    marginBottom: spacing.md,
-  },
-  body: {
-    fontSize: 15,
-    lineHeight: 24,
-    marginBottom: 40,
-  },
-  btn: {
-    borderRadius: radius.md,
-    padding: 16,
-    alignItems: 'center',
-    marginBottom: spacing.md,
-    minHeight: 54,
-    justifyContent: 'center',
-  },
-  btnText: {
-    color: '#fff',
-    fontWeight: fontWeight.bold,
-    fontSize: 16,
-  },
-  hint: {
-    fontSize: 12,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-});
+const createStyles = (colors: typeof lightColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    silk: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      height: '42%',
+      overflow: 'hidden',
+    },
+    scroll: {
+      flex: 1,
+    },
+    content: {
+      flexGrow: 1,
+      paddingHorizontal: spacing.lg,
+      justifyContent: 'space-between',
+      gap: spacing.xl,
+    },
+    main: {
+      alignItems: 'center',
+    },
+    iconHalo: {
+      width: 112,
+      height: 112,
+      borderRadius: 56,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.champagneSoft,
+      marginTop: spacing.lg,
+      marginBottom: spacing.lg,
+    },
+    iconCircle: {
+      width: 80,
+      height: 80,
+      borderRadius: 40,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      ...shadow.sm,
+    },
+    title: {
+      color: colors.text,
+      fontSize: typography.display,
+      lineHeight: typography.displayLineHeight,
+      fontWeight: fontWeight.bold,
+      letterSpacing: letterSpacing.tight,
+      textAlign: 'center',
+    },
+    subtitle: {
+      marginTop: spacing.sm,
+      color: colors.textSecondary,
+      fontSize: typography.body,
+      lineHeight: typography.bodyLineHeight,
+      textAlign: 'center',
+      maxWidth: 300,
+    },
+    card: {
+      alignSelf: 'stretch',
+      marginTop: spacing.xl,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.xxl,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      ...shadow.sm,
+    },
+    reason: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 14,
+      paddingVertical: spacing.md,
+    },
+    reasonDivider: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+    },
+    reasonIcon: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primarySoft,
+    },
+    reasonText: {
+      flex: 1,
+      minWidth: 0,
+      paddingTop: 1,
+    },
+    reasonTitle: {
+      color: colors.text,
+      fontSize: 16,
+      lineHeight: 22,
+      fontWeight: fontWeight.semibold,
+    },
+    reasonDetail: {
+      marginTop: 2,
+      color: colors.textSecondary,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
+    },
+    footer: {
+      gap: spacing.md,
+    },
+    note: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      lineHeight: 19,
+      textAlign: 'center',
+    },
+    noteLink: {
+      color: colors.text,
+      fontWeight: fontWeight.medium,
+      textDecorationLine: 'underline',
+    },
+  });
