@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -253,9 +255,7 @@ export default function ParkingHistoryScreen() {
       }
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load your parking history.',
+        getErrorMessage(err, 'Unable to load your parking history.'),
       );
     } finally {
       setLoading(false);
@@ -496,7 +496,10 @@ export default function ParkingHistoryScreen() {
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => void loadHistory(true)}
+              onRefresh={() => {
+                haptics.light();
+                void loadHistory(true);
+              }}
               tintColor={colors.primary}
               colors={[colors.primary]}
               progressBackgroundColor={colors.surface}

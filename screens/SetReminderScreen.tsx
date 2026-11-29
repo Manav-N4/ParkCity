@@ -1,4 +1,5 @@
 
+import { getErrorMessage } from '../lib/errorMessage';
 import { useMemo, useState } from 'react';
 import {
   Pressable,
@@ -103,9 +104,7 @@ export default function SetReminderScreen({
         type: 'error',
         title: 'Could not set reminder',
         message:
-          error instanceof Error
-            ? error.message
-            : 'Something went wrong. Please try again.',
+          getErrorMessage(error, 'Something went wrong. Please try again.'),
       });
     } finally {
       setSaving(false);

@@ -1,11 +1,15 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import { useCallback, useMemo, useState } from 'react';
 import {
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
@@ -36,7 +40,9 @@ import {
   typography,
 } from '../constants/tokens';
 
-import ParkingSpotCard from '../components/ParkingSpotCard';
+import ParkingSpotCard, {
+  visibleCardLimit,
+} from '../components/ParkingSpotCard';
 import SkeletonCard from '../components/ui/SkeletonCard';
 import EmptyState from '../components/ui/EmptyState';
 import PrimaryButton from '../components/ui/PrimaryButton';
@@ -64,8 +70,16 @@ export default function SavedScreen({ navigation }: Props) {
   const [isSignedIn, setIsSignedIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadSavedSpots = useCallback(async () => {
-    setLoading(true);
+  // Photos load only for cards that have come into view (each lookup can be
+  // billed). The limit only grows, so scrolling back does not refetch.
+  const { height: windowHeight } = useWindowDimensions();
+  const [photoLimit, setPhotoLimit] = useState(() =>
+    visibleCardLimit(0, windowHeight)
+  );
+
+  // quiet: keep the current cards on screen (pull-to-refresh).
+  const loadSavedSpots = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     setError(null);
 
     try {
@@ -92,9 +106,7 @@ export default function SavedScreen({ navigation }: Props) {
       setSavedSpots(spots);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load saved parking spots.',
+        getErrorMessage(err, 'Unable to load saved parking spots.'),
       );
     } finally {
       setLoading(false);
@@ -106,6 +118,18 @@ export default function SavedScreen({ navigation }: Props) {
       void loadSavedSpots();
     }, [loadSavedSpots]),
   );
+
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    haptics.light();
+    setRefreshing(true);
+    try {
+      await loadSavedSpots(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleRemove = async (spot: SavedSpot) => {
     if (!accessToken || removingId) return;
@@ -123,9 +147,7 @@ export default function SavedScreen({ navigation }: Props) {
         type: 'error',
         title: 'Unable to remove spot',
         message:
-          err instanceof Error
-            ? err.message
-            : 'Please try again.',
+          getErrorMessage(err, 'Please try again.'),
       });
     } finally {
       setRemovingId(null);
@@ -152,6 +174,7 @@ export default function SavedScreen({ navigation }: Props) {
     lng: spot.lng,
     price_per_hour: spot.price_per_hour,
     source: spot.source,
+    photo_lookup_url: spot.photo_lookup_url ?? null,
   });
 
   const renderRightActions = (spot: SavedSpot) => (
@@ -264,8 +287,25 @@ export default function SavedScreen({ navigation }: Props) {
         <ScrollView
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void handleRefresh()}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+              progressBackgroundColor={colors.surface}
+            />
+          }
+          scrollEventThrottle={100}
+          onScroll={(event) => {
+            const limit = visibleCardLimit(
+              event.nativeEvent.contentOffset.y,
+              windowHeight
+            );
+            setPhotoLimit((current) => (limit > current ? limit : current));
+          }}
         >
-          {savedSpots.map((spot) => (
+          {savedSpots.map((spot, index) => (
             <Swipeable
               key={spot.id}
               renderRightActions={() => renderRightActions(spot)}
@@ -279,6 +319,7 @@ export default function SavedScreen({ navigation }: Props) {
                 onSavedChange={(isSaved) =>
                   handleCardSavedChange(spot.id, isSaved)
                 }
+                photoVisible={index < photoLimit}
               />
             </Swipeable>
           ))}

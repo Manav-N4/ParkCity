@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -11,6 +13,7 @@ import {
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -26,7 +29,10 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 import type { RootStackParamList } from '../App';
 import type { MainTabParamList } from '../navigation/MainTabNavigator';
-import ParkingSpotCard from '../components/ParkingSpotCard';
+import ParkingSpotCard, {
+  visibleCardLimit,
+} from '../components/ParkingSpotCard';
+import SpotImage from '../components/ui/SpotImage';
 import SponsoredCard from '../components/SponsoredCard';
 import SearchBar, { Suggestion } from '../components/ui/SearchBar';
 import SkeletonCard from '../components/ui/SkeletonCard';
@@ -137,8 +143,18 @@ type ParkAgainSpot = {
   name: string;
   address: string | null;
   lastParkedAt: string;
+  photoLookupUrl: string | null;
 };
 const MAX_PARK_AGAIN = 6;
+
+// How many tickets (from the left) of a rail should load photos, given its
+// horizontal scroll. One extra ticket loads ahead as a buffer.
+function visibleTicketLimit(scrollX: number, viewportWidth: number) {
+  return (
+    Math.floor((scrollX + viewportWidth) / (NEARBY_CARD_WIDTH + NEARBY_CARD_GAP)) +
+    1
+  );
+}
 
 const VERIFICATION_TIERS: VerificationTier[] = [
   'field_verified',
@@ -148,7 +164,8 @@ const VERIFICATION_TIERS: VerificationTier[] = [
   'unverified',
 ];
 
-// Ticket card geometry: top block, tear line, bottom row.
+// Ticket card geometry: photo band, top block, tear line, bottom row.
+const TICKET_PHOTO_HEIGHT = 92;
 const TICKET_TOP_HEIGHT = 88;
 const TICKET_TEAR_HEIGHT = 14;
 const TICKET_NOTCH_SIZE = 14;
@@ -214,6 +231,32 @@ export default function HomeScreen({ navigation }: Props) {
   const [openingSpotId, setOpeningSpotId] = useState<string | null>(null);
   const [recentSearches, setRecentSearches] = useState<RecentSearch[]>([]);
 
+  // Spot photos load only for cards that have come into view (each lookup can
+  // be billed). Limits only grow, so scrolling back does not refetch; they
+  // reset when the list itself changes.
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const [nearbyPhotoLimit, setNearbyPhotoLimit] = useState(() =>
+    visibleTicketLimit(0, windowWidth)
+  );
+  const [parkAgainPhotoLimit, setParkAgainPhotoLimit] = useState(() =>
+    visibleTicketLimit(0, windowWidth)
+  );
+  const [resultsPhotoLimit, setResultsPhotoLimit] = useState(() =>
+    visibleCardLimit(0, windowHeight)
+  );
+
+  useEffect(() => {
+    setNearbyPhotoLimit(visibleTicketLimit(0, windowWidth));
+  }, [nearbySpots, windowWidth]);
+
+  useEffect(() => {
+    setParkAgainPhotoLimit(visibleTicketLimit(0, windowWidth));
+  }, [parkAgainSpots, windowWidth]);
+
+  useEffect(() => {
+    setResultsPhotoLimit(visibleCardLimit(0, windowHeight));
+  }, [parkingSpots, windowHeight]);
+
   // First letter of the signed-in user's name or email, for the avatar.
   const profileInitial = useMemo(() => {
     const metadata = user?.user_metadata;
@@ -269,6 +312,7 @@ export default function HomeScreen({ navigation }: Props) {
           name: item.parking_spots?.name ?? 'Parking location',
           address: item.parking_spots?.address ?? null,
           lastParkedAt: item.checked_out_at,
+          photoLookupUrl: item.parking_spots?.photo_lookup_url ?? null,
         });
 
         if (recentSpots.length >= MAX_PARK_AGAIN) break;
@@ -426,6 +470,7 @@ export default function HomeScreen({ navigation }: Props) {
   }, [loadNearby]);
 
   const handleRefresh = async () => {
+    haptics.light();
     setRefreshing(true);
     await Promise.all([loadNearby(false), loadActiveSession()]);
     setRefreshing(false);
@@ -481,9 +526,7 @@ export default function HomeScreen({ navigation }: Props) {
       console.error('Parking search error:', error);
 
       setError(
-        error instanceof Error
-          ? error.message
-          : 'Something went wrong while searching for parking.'
+        getErrorMessage(error, 'Something went wrong while searching for parking.')
       );
     } finally {
       setLoading(false);
@@ -494,12 +537,6 @@ export default function HomeScreen({ navigation }: Props) {
     suggestion: Suggestion,
     sessionToken: string
   ) => {
-    console.log(
-      'Selected destination:',
-      suggestion.description,
-      suggestion.google_place_id
-    );
-
     setSelectedPlaceName(suggestion.description);
     rememberSearch({
       placeId: suggestion.google_place_id,
@@ -562,6 +599,7 @@ export default function HomeScreen({ navigation }: Props) {
         price_per_hour: details.price_per_hour,
         source: details.source,
         verification_tier: verificationTier,
+        photo_lookup_url: details.photo_lookup_url ?? null,
       };
 
       navigation.navigate('ParkingDetails', { spot });
@@ -602,6 +640,15 @@ export default function HomeScreen({ navigation }: Props) {
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const scrolled = event.nativeEvent.contentOffset.y > 40;
     setIsScrolled((current) => (current === scrolled ? current : scrolled));
+
+    // Search results: load photos for cards that have come into view.
+    if (hasSearched) {
+      const limit = visibleCardLimit(
+        event.nativeEvent.contentOffset.y,
+        windowHeight
+      );
+      setResultsPhotoLimit((current) => (limit > current ? limit : current));
+    }
   };
 
   const showResults = hasSearched;
@@ -614,6 +661,7 @@ export default function HomeScreen({ navigation }: Props) {
   // notches, then a single row of facts.
   const renderTicket = ({
     key,
+    photo,
     top,
     bottom,
     onPress,
@@ -621,6 +669,8 @@ export default function HomeScreen({ navigation }: Props) {
     disabled,
   }: {
     key: string;
+    // Photo band at the top; 'skeleton' while loading.
+    photo: { lookupUrl?: string | null; visible: boolean } | 'skeleton';
     top: ReactNode;
     bottom: ReactNode;
     onPress?: () => void;
@@ -629,6 +679,16 @@ export default function HomeScreen({ navigation }: Props) {
   }) => {
     const body = (
       <>
+        {photo === 'skeleton' ? (
+          <View style={[styles.ticketPhoto, styles.ticketPhotoSkeleton]} />
+        ) : (
+          <SpotImage
+            lookupUrl={photo.lookupUrl}
+            variant="thumbnail"
+            visible={photo.visible}
+            style={styles.ticketPhoto}
+          />
+        )}
         <View style={styles.ticketTop}>{top}</View>
         <View style={styles.ticketTear} pointerEvents="none">
           {TICKET_DASHES.map((dash) => (
@@ -686,6 +746,7 @@ export default function HomeScreen({ navigation }: Props) {
           {[0, 1, 2].map((index) =>
             renderTicket({
               key: `skeleton-${index}`,
+              photo: 'skeleton',
               top: (
                 <>
                   <View style={[styles.skeletonLine, { width: '80%' }]} />
@@ -781,8 +842,16 @@ export default function HomeScreen({ navigation }: Props) {
         snapToAlignment="start"
         decelerationRate="fast"
         contentContainerStyle={styles.nearbyRail}
+        scrollEventThrottle={100}
+        onScroll={(event) => {
+          const limit = visibleTicketLimit(
+            event.nativeEvent.contentOffset.x,
+            windowWidth
+          );
+          setNearbyPhotoLimit((current) => (limit > current ? limit : current));
+        }}
       >
-        {preview.map((spot) => {
+        {preview.map((spot, index) => {
           const distanceText =
             spot.distance != null ? formatDistance(spot.distance) : null;
           const priceText =
@@ -790,6 +859,10 @@ export default function HomeScreen({ navigation }: Props) {
 
           return renderTicket({
             key: spot.google_place_id,
+            photo: {
+              lookupUrl: spot.photo_lookup_url,
+              visible: index < nearbyPhotoLimit,
+            },
             onPress: () => navigation.navigate('ParkingDetails', { spot }),
             accessibilityLabel: [
               spot.name,
@@ -844,13 +917,27 @@ export default function HomeScreen({ navigation }: Props) {
           snapToAlignment="start"
           decelerationRate="fast"
           contentContainerStyle={styles.nearbyRail}
+          scrollEventThrottle={100}
+          onScroll={(event) => {
+            const limit = visibleTicketLimit(
+              event.nativeEvent.contentOffset.x,
+              windowWidth
+            );
+            setParkAgainPhotoLimit((current) =>
+              limit > current ? limit : current
+            );
+          }}
         >
-          {parkAgainSpots.map((item) => {
+          {parkAgainSpots.map((item, index) => {
             const parkedDate = formatParkedDate(item.lastParkedAt);
             const isOpening = openingSpotId === item.spotId;
 
             return renderTicket({
               key: item.spotId,
+              photo: {
+                lookupUrl: item.photoLookupUrl,
+                visible: index < parkAgainPhotoLimit,
+              },
               onPress: () => void handleParkAgain(item),
               disabled: openingSpotId !== null,
               accessibilityLabel: [
@@ -1200,11 +1287,12 @@ export default function HomeScreen({ navigation }: Props) {
 
             {!loading &&
               !error &&
-              parkingSpots.map((spot) => (
+              parkingSpots.map((spot, index) => (
                 <ParkingSpotCard
                   key={spot.google_place_id}
                   spot={spot}
                   navigation={navigation}
+                  photoVisible={index < resultsPhotoLimit}
                 />
               ))}
           </View>
@@ -1408,6 +1496,15 @@ const createStyles = (colors: typeof lightColors) =>
       backgroundColor: colors.surfaceMuted,
     },
 
+    ticketPhoto: {
+      height: TICKET_PHOTO_HEIGHT,
+      backgroundColor: colors.skeleton,
+    },
+
+    ticketPhotoSkeleton: {
+      opacity: 0.8,
+    },
+
     ticketTop: {
       height: TICKET_TOP_HEIGHT,
       paddingHorizontal: 14,
@@ -1431,7 +1528,10 @@ const createStyles = (colors: typeof lightColors) =>
 
     ticketNotch: {
       position: 'absolute',
-      top: TICKET_TOP_HEIGHT + (TICKET_TEAR_HEIGHT - TICKET_NOTCH_SIZE) / 2,
+      top:
+        TICKET_PHOTO_HEIGHT +
+        TICKET_TOP_HEIGHT +
+        (TICKET_TEAR_HEIGHT - TICKET_NOTCH_SIZE) / 2,
       width: TICKET_NOTCH_SIZE,
       height: TICKET_NOTCH_SIZE,
       borderRadius: TICKET_NOTCH_SIZE / 2,

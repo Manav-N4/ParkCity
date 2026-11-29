@@ -1,4 +1,5 @@
 
+import { getErrorMessage } from '../lib/errorMessage';
 import { useMemo, useState } from 'react';
 import {
   Image,
@@ -169,9 +170,7 @@ export default function ReportIssueScreen({
       showDialog({
         type: 'error',
         title: 'Photo error',
-        message: error instanceof Error
-          ? error.message
-          : 'Could not select this photo.',
+        message: getErrorMessage(error, 'Could not select this photo.'),
       });
     }
   };
@@ -301,9 +300,7 @@ export default function ReportIssueScreen({
       showDialog({
         type: 'error',
         title: 'Could not submit report',
-        message: error instanceof Error
-          ? error.message
-          : 'Something went wrong. Please try again.',
+        message: getErrorMessage(error, 'Something went wrong. Please try again.'),
       });
     } finally {
       setLoading(false);

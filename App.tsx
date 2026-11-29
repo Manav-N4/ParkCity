@@ -25,7 +25,6 @@ import ActiveParkingScreen from './screens/ActiveParkingScreen';
 import ClaimSpotScreen from './screens/ClaimSpotScreen';
 import EmailLoginScreen from './screens/EmailLoginScreen';
 import MyListingsScreen from './screens/MyListingsScreen';
-import ThemeTestScreen from './screens/ThemeTestScreen';
 import ReportIssueScreen from './screens/ReportIssueScreen';
 import SetReminderScreen from './screens/SetReminderScreen';
 import SatisfactionScreen from './screens/SatisfactionScreen';
@@ -34,6 +33,8 @@ import SettingsScreen from './screens/SettingsScreen';
 import LegalScreen from './screens/LegalScreen';
 import CreateListingScreen from './screens/CreateListingScreen';
 import ConsentScreen from './screens/ConsentScreen';
+import OnboardingFormScreen from './screens/OnboardingFormScreen';
+import ProfileErrorScreen from './screens/ProfileErrorScreen';
 
 import FeedbackBubble from './components/FeedbackBubble';
 
@@ -78,13 +79,13 @@ export type RootStackParamList = {
         };
   };
   MyListings: undefined;
-  ThemeTest: undefined;
   AdminPayments: undefined;
   Settings: undefined;
   Legal: undefined;
   SpotDetail: { spotId: string };
   CreateListing: undefined;
   Consent: undefined;
+  OnboardingForm: undefined;
 };
 
 type PostLoginDestination = NonNullable<
@@ -161,7 +162,10 @@ function LoadingScreen() {
 }
 
 function AppNavigator() {
-  const { session, loading } = useAuth();
+  const { session, loading, profile, profileStatus } = useAuth();
+
+  // Signed-in users must finish onboarding before using the app.
+  const onboardingDone = profile?.onboarding_completed === true;
 
   const pendingNotificationResponse =
     useRef<Notifications.NotificationResponse | null>(null);
@@ -216,6 +220,7 @@ function AppNavigator() {
     if (
       !session ||
       !consentGiven ||
+      !onboardingDone ||
       !navigationRef.isReady() ||
       !pendingNotificationResponse.current
     ) {
@@ -227,7 +232,7 @@ function AppNavigator() {
     );
 
     pendingNotificationResponse.current = null;
-  }, [session, consentGiven]);
+  }, [session, consentGiven, onboardingDone]);
 
   useEffect(() => {
     processPendingNotification();
@@ -238,6 +243,7 @@ function AppNavigator() {
     if (
       !session ||
       !consentGiven ||
+      !onboardingDone ||
       !navigationReady ||
       !navigationRef.isReady()
     ) {
@@ -289,7 +295,7 @@ function AppNavigator() {
     return () => {
       cancelled = true;
     };
-  }, [session, consentGiven, navigationReady]);
+  }, [session, consentGiven, onboardingDone, navigationReady]);
 
   // Listen for notification taps.
   useEffect(() => {
@@ -299,6 +305,7 @@ function AppNavigator() {
           if (
             session &&
             consentGiven &&
+            onboardingDone &&
             navigationRef.isReady()
           ) {
             handleNotificationResponse(response);
@@ -318,6 +325,7 @@ function AppNavigator() {
           if (
             session &&
             consentGiven &&
+            onboardingDone &&
             navigationRef.isReady()
           ) {
             handleNotificationResponse(response);
@@ -338,7 +346,7 @@ function AppNavigator() {
     return () => {
       subscription.remove();
     };
-  }, [session, consentGiven]);
+  }, [session, consentGiven, onboardingDone]);
 
   const handleNavigationReady = () => {
     setNavigationReady(true);
@@ -368,9 +376,22 @@ function AppNavigator() {
     }
   };
 
-  if (loading || (session && consentGiven === null)) {
+  if (
+    loading ||
+    (session &&
+      (consentGiven === null ||
+        profileStatus === 'idle' ||
+        profileStatus === 'loading'))
+  ) {
     return <LoadingScreen />;
   }
+
+  // Never route to onboarding or the app when the profile failed to load.
+  if (session && profileStatus === 'error') {
+    return <ProfileErrorScreen />;
+  }
+
+  const needsOnboarding = !!session && !onboardingDone;
 
   return (
     <>
@@ -380,12 +401,20 @@ function AppNavigator() {
         onStateChange={handleNavigationStateChange}
       >
         <Stack.Navigator
-          key={session ? 'authenticated' : 'unauthenticated'}
+          key={
+            !session
+              ? 'unauthenticated'
+              : needsOnboarding
+                ? 'authenticated-onboarding'
+                : 'authenticated'
+          }
           initialRouteName={
             session
-              ? consentGiven
-                ? 'MainTabs'
-                : 'Consent'
+              ? needsOnboarding
+                ? 'OnboardingForm'
+                : consentGiven
+                  ? 'MainTabs'
+                  : 'Consent'
               : 'Welcome'
           }
           screenOptions={{ headerShown: false }}
@@ -403,6 +432,13 @@ function AppNavigator() {
                 component={EmailLoginScreen}
               />
             </>
+          ) : needsOnboarding ? (
+            // Until onboarding is complete, this is the only screen.
+            <Stack.Screen
+              name="OnboardingForm"
+              component={OnboardingFormScreen}
+              options={{ gestureEnabled: false }}
+            />
           ) : (
             <>
               {/* Authenticated app screens. */}
@@ -434,11 +470,6 @@ function AppNavigator() {
               <Stack.Screen
                 name="MyListings"
                 component={MyListingsScreen}
-              />
-
-              <Stack.Screen
-                name="ThemeTest"
-                component={ThemeTestScreen}
               />
 
               <Stack.Screen
@@ -485,7 +516,7 @@ function AppNavigator() {
       </NavigationContainer>
 
       {/* Show the feedback bubble only for authenticated users. */}
-      {session && (
+      {session && !needsOnboarding && (
         <FeedbackBubble
           hidden={
             currentRouteName === 'Satisfaction' ||

@@ -8,6 +8,7 @@ import React, {
 import AppDialog, {
   type DialogConfig,
 } from '../components/ui/AppDialog';
+import { haptics } from '../lib/haptics';
 
 type DialogContextValue = {
   showDialog: (config: DialogConfig) => void;
@@ -26,6 +27,10 @@ export function DialogProvider({
   const [dialog, setDialog] = useState<DialogConfig | null>(null);
 
   const showDialog = useCallback((config: DialogConfig) => {
+    // Every success and error dialog gets a matching vibration.
+    if (config.type === 'success') haptics.success();
+    else if (config.type === 'error') haptics.error();
+
     setDialog(config);
   }, []);
 
