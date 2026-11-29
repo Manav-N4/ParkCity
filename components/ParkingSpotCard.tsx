@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -7,12 +9,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 
 import VerificationBadge from './VerificationBadge';
+import SpotImage from './ui/SpotImage';
 import {
   colors as lightColors,
   fontWeight,
@@ -21,7 +23,6 @@ import {
   shadow,
   spacing,
 } from '../constants/tokens';
-import { PARKING_PLACEHOLDER_URI } from '../constants/images';
 import type { ParkingSpot } from '../types/parking';
 import { getSavedSpots, toggleSavedSpot } from '../lib/api';
 import { supabase } from '../lib/supabase';
@@ -38,10 +39,22 @@ type ParkingSpotCardProps = {
   };
   isInitiallySaved?: boolean;
   onSavedChange?: (isSaved: boolean) => void;
+  // Fetch the spot photo only once the card is on screen.
+  photoVisible?: boolean;
 };
 
 // SavedScreen's swipe-to-remove action is sized to this card height.
 const CARD_HEIGHT = 285;
+
+// Vertical distance from one card to the next in a list (height + margin).
+// Lists use it to tell which cards have scrolled into view.
+export const PARKING_SPOT_CARD_PITCH = CARD_HEIGHT + spacing.lg;
+
+// How many cards (from the top) should load photos, given how far the list
+// has been scrolled. One extra card loads ahead as a buffer.
+export function visibleCardLimit(scrollY: number, viewportHeight: number) {
+  return Math.floor((scrollY + viewportHeight) / PARKING_SPOT_CARD_PITCH) + 1;
+}
 const PHOTO_HEIGHT = 136;
 
 export default function ParkingSpotCard({
@@ -49,6 +62,7 @@ export default function ParkingSpotCard({
   navigation,
   isInitiallySaved,
   onSavedChange,
+  photoVisible = true,
 }: ParkingSpotCardProps) {
   const { showDialog } = useDialog();
   const { colors } = useTheme();
@@ -109,23 +123,15 @@ export default function ParkingSpotCard({
   );
 
   const handlePress = () => {
-    console.log('[ParkCity] Parking card pressed:', {
-      id: spot.id,
-      name: spot.name,
-    });
-
     try {
       navigation.navigate('ParkingDetails', { spot });
-      console.log('[ParkCity] ParkingDetails navigation dispatched');
     } catch (error) {
       console.error('[ParkCity] Navigation failed:', error);
       showDialog({
         type: 'error',
         title: 'Navigation error',
         message:
-          error instanceof Error
-            ? error.message
-            : 'Unable to open parking details.',
+          getErrorMessage(error, 'Unable to open parking details.'),
       });
     }
   };
@@ -186,6 +192,7 @@ export default function ParkingSpotCard({
       setIsSaved(nextSavedState);
       onSavedChange?.(nextSavedState);
       animateHeart();
+      haptics.light();
     } catch (error) {
       console.error('Could not update saved spot:', error);
 
@@ -193,7 +200,7 @@ export default function ParkingSpotCard({
         type: 'error',
         title: 'Unable to update saved spots',
         message:
-          error instanceof Error ? error.message : 'Please try again.',
+          getErrorMessage(error, 'Please try again.'),
       });
     } finally {
       setIsSaving(false);
@@ -219,16 +226,12 @@ export default function ParkingSpotCard({
         pressed && styles.cardPressed,
       ]}
     >
-      <View style={styles.photo}>
-        <Image
-          source={{ uri: PARKING_PLACEHOLDER_URI }}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={200}
-          cachePolicy="memory-disk"
-          accessible={false}
-        />
-
+      <SpotImage
+        lookupUrl={spot.photo_lookup_url}
+        variant="card"
+        visible={photoVisible}
+        style={styles.photo}
+      >
         {/* Soft warm wash so the photo supports, rather than leads, the card */}
         <View style={styles.photoTint} pointerEvents="none" />
 
@@ -279,7 +282,7 @@ export default function ParkingSpotCard({
             />
           </Animated.View>
         </Pressable>
-      </View>
+      </SpotImage>
 
       <View style={styles.info}>
         <Text numberOfLines={2} style={styles.name}>

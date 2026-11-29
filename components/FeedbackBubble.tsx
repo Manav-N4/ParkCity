@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -203,6 +205,7 @@ export default function FeedbackBubble({ hidden = false }: Props) {
   }, [loadFeedback]);
 
   const handleRate = async (rating: number) => {
+    haptics.selection();
     if (!feedback || submittingRating) {
       return;
     }
@@ -248,9 +251,7 @@ export default function FeedbackBubble({ hidden = false }: Props) {
         type: 'error',
         title: 'Rating failed',
         message:
-          error instanceof Error
-            ? error.message
-            : 'Could not submit your rating. Please try again.',
+          getErrorMessage(error, 'Could not submit your rating. Please try again.'),
       });
     } finally {
       setSubmittingRating(false);

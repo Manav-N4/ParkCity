@@ -1,4 +1,5 @@
 
+import { getErrorMessage } from '../lib/errorMessage';
 import { useMemo, useState } from 'react';
 import {
   Pressable,
@@ -136,9 +137,7 @@ export default function ActiveParkingScreen({
         type: 'error',
         title: 'Checkout failed',
         message:
-          error instanceof Error
-            ? error.message
-            : 'Could not end your parking session. Please try again.',
+          getErrorMessage(error, 'Could not end your parking session. Please try again.'),
       });
     } finally {
       setCheckingOut(false);

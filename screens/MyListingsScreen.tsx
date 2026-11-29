@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -137,9 +139,7 @@ export default function MyListingsScreen({ navigation }: Props) {
       }
     } catch (error) {
       setScreenError(
-        error instanceof Error
-          ? error.message
-          : 'Something went wrong while loading your listings.'
+        getErrorMessage(error, 'Something went wrong while loading your listings.')
       );
     } finally {
       setLoading(false);
@@ -156,6 +156,7 @@ export default function MyListingsScreen({ navigation }: Props) {
   }, [navigation, loadListings]);
 
   const handleRefresh = () => {
+    haptics.light();
     setRefreshing(true);
     loadListings();
   };
@@ -295,9 +296,7 @@ export default function MyListingsScreen({ navigation }: Props) {
         type: 'error',
         title: 'Update failed',
         message:
-          error instanceof Error
-            ? error.message
-            : 'Could not update availability. Please try again.',
+          getErrorMessage(error, 'Could not update availability. Please try again.'),
       });
     } finally {
       setSavingSpotId(null);

@@ -16,6 +16,7 @@ export type SavedSpot = {
   created_at: string;
   lat: number;
   lng: number;
+  photo_lookup_url?: string | null;
 };
 
 export type SavedSpotAction = 'save' | 'unsave';
@@ -49,6 +50,7 @@ export type ListingDetails = {
     };
   } | null;
   verification_tier: string;
+  photo_lookup_url?: string | null;
   amenities: {
     petrol_bunk?: boolean;
     ev_charging?: boolean;
@@ -96,8 +98,11 @@ export type ParkingHistoryItem = {
   duration_minutes: number | null;
   estimated_cost: number | null;
   parking_spots: {
+    id?: string;
     name: string;
     address: string | null;
+    google_place_id?: string | null;
+    photo_lookup_url?: string | null;
   } | null;
 };
 
@@ -417,9 +422,6 @@ export async function searchNearbyParking(
 
   const responseText = await response.text();
 
-  console.log('[Parking Search] HTTP Status:', response.status);
-  console.log('[Parking Search] Raw Response:', responseText);
-
   let result: unknown;
 
   try {
@@ -701,4 +703,259 @@ export async function redeemDeal(
   }
 
   return result;
+}
+
+// ------------------------------------------
+// USER PROFILE AND ONBOARDING
+// ------------------------------------------
+
+export type Vehicle = {
+  id: string;
+  vehicle_number: string; // normalized, e.g. "KA01AB1234"
+  is_primary: boolean;
+  created_at: string;
+};
+
+export type UserProfile = {
+  id: string;
+  name: string | null;
+  email: string | null;
+  address: string | null;
+  avatar_url: string | null;
+  onboarding_completed: boolean;
+  created_at: string;
+  vehicles: Vehicle[]; // primary first, then oldest first
+};
+
+export type OnboardingPayload = {
+  name: string;
+  address: string | null;
+  vehicles: string[];
+};
+
+export async function getUserProfile(
+  accessToken: string
+): Promise<UserProfile> {
+  const response = await fetch(`${API_BASE_URL}/user/profile`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await getErrorMessage(
+        response,
+        `Failed to load profile: ${response.status}`
+      )
+    );
+  }
+
+  return response.json();
+}
+
+export async function completeOnboarding(
+  accessToken: string,
+  payload: OnboardingPayload
+): Promise<UserProfile> {
+  const response = await fetch(`${API_BASE_URL}/user/onboarding`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await getErrorMessage(
+        response,
+        `Failed to complete onboarding: ${response.status}`
+      )
+    );
+  }
+
+  return response.json();
+}
+
+export type VehicleListResponse = {
+  vehicles: Vehicle[];
+};
+
+// PATCH /user/profile. Send address null (or "") to clear it.
+export async function updateUserProfile(
+  accessToken: string,
+  updates: { name?: string; address?: string | null }
+): Promise<UserProfile> {
+  const response = await fetch(`${API_BASE_URL}/user/profile`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(updates),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await getErrorMessage(
+        response,
+        `Failed to update profile: ${response.status}`
+      )
+    );
+  }
+
+  return response.json();
+}
+
+export async function addVehicle(
+  accessToken: string,
+  vehicleNumber: string,
+  isPrimary: boolean
+): Promise<VehicleListResponse> {
+  const response = await fetch(`${API_BASE_URL}/user/vehicles`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      vehicle_number: vehicleNumber,
+      is_primary: isPrimary,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await getErrorMessage(
+        response,
+        `Failed to add vehicle: ${response.status}`
+      )
+    );
+  }
+
+  return response.json();
+}
+
+export async function setPrimaryVehicle(
+  accessToken: string,
+  vehicleId: string
+): Promise<VehicleListResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/user/vehicles/${encodeURIComponent(vehicleId)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ is_primary: true }),
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await getErrorMessage(
+        response,
+        `Failed to update vehicle: ${response.status}`
+      )
+    );
+  }
+
+  return response.json();
+}
+
+export async function deleteVehicle(
+  accessToken: string,
+  vehicleId: string
+): Promise<VehicleListResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/user/vehicles/${encodeURIComponent(vehicleId)}`,
+    {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await getErrorMessage(
+        response,
+        `Failed to delete vehicle: ${response.status}`
+      )
+    );
+  }
+
+  return response.json();
+}
+
+// ------------------------------------------
+// SPOT PHOTOS
+// ------------------------------------------
+// Google photos must never be stored or cached: results live only in
+// component state (see hooks/useSpotPhoto.ts).
+
+export type SpotPhotoAttribution = {
+  display_name: string | null;
+  uri: string | null; // https link to the author's profile, or null
+  photo_uri: string | null; // author avatar, or null
+};
+
+export type SpotPhoto = {
+  uri: string; // short-lived Google image URL; use immediately, never store
+  width_px: number | null;
+  height_px: number | null;
+  attributions: SpotPhotoAttribution[];
+  google_maps_uri: string | null;
+  flag_content_uri: string | null;
+};
+
+const SPOT_PHOTO_PREFIX = `${API_BASE_URL}/spot-photo/`;
+
+// Fetches a fresh photo for a spot. Returns null for "no photo" and for any
+// failure, so callers simply show the placeholder.
+export async function getSpotPhoto(
+  lookupUrl: string,
+  accessToken: string,
+  width: 400 | 800,
+  signal?: AbortSignal
+): Promise<SpotPhoto | null> {
+  // Only ever send the login token to our own API.
+  if (!lookupUrl.startsWith(SPOT_PHOTO_PREFIX)) {
+    return null;
+  }
+
+  const url = width === 800 ? `${lookupUrl}?w=800` : lookupUrl;
+
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      signal,
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const result = (await response.json()) as { photo?: unknown };
+    const photo = result?.photo as SpotPhoto | null | undefined;
+
+    if (!photo || typeof photo.uri !== 'string' || !photo.uri.startsWith('https://')) {
+      return null;
+    }
+
+    return {
+      ...photo,
+      attributions: Array.isArray(photo.attributions) ? photo.attributions : [],
+    };
+  } catch {
+    return null;
+  }
 }

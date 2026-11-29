@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   StyleSheet,
@@ -93,6 +95,7 @@ export default function DealCard({
         );
 
         code = result.redemption_code;
+        haptics.success();
         setRedemptionCode(code);
       }
 
@@ -105,9 +108,7 @@ export default function DealCard({
         type: 'error',
         title: 'Unable to redeem offer',
         message:
-          error instanceof Error
-            ? error.message
-            : 'Please try again later.',
+          getErrorMessage(error, 'Please try again later.'),
       });
     } finally {
       setIsRedeeming(false);

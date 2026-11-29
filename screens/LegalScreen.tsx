@@ -1,4 +1,5 @@
 
+import { getErrorMessage } from '../lib/errorMessage'
 import { useMemo } from 'react'
 import {
   View,
@@ -98,9 +99,7 @@ export default function LegalScreen() {
                 type: 'error',
                 title: 'Error',
                 message:
-                  e instanceof Error
-                    ? e.message
-                    : 'Could not delete account. Try again.',
+                  getErrorMessage(e, 'Could not delete account. Try again.'),
               })
             }
           },

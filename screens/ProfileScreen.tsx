@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics'
+import { getErrorMessage } from '../lib/errorMessage'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import {
   View,
@@ -9,6 +11,7 @@ import {
   ScrollView,
   Image,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { Ionicons } from '@expo/vector-icons'
@@ -18,7 +21,17 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import type { RootStackParamList } from '../App'
 import { useTheme } from '../contexts/ThemeContext'
 import { useDialog } from '../contexts/DialogContext'
-import { API_BASE_URL } from '../lib/api'
+import { useAuth } from '../contexts/AuthContext'
+import {
+  API_BASE_URL,
+  deleteVehicle,
+  setPrimaryVehicle,
+  updateUserProfile,
+  type Vehicle,
+} from '../lib/api'
+import { formatVehicleNumber } from '../lib/vehicleNumber'
+import NumberPlateInput from '../components/ui/NumberPlateInput'
+import AddVehicleSheet from '../components/AddVehicleSheet'
 import { supabase } from '../lib/supabase'
 import { isAdminEmail } from '../lib/adminAccess'
 import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll'
@@ -56,6 +69,18 @@ type Profile = {
 }
 
 const AVATAR_SIZE = 88
+// Limits mirror the server (backend/routes/user.js, migration 033).
+const NAME_MAX = 100
+const ADDRESS_MAX = 300
+const MAX_VEHICLES = 5
+
+async function getAccessToken() {
+  const { data, error } = await supabase.auth.getSession()
+  if (error) throw error
+  const token = data.session?.access_token
+  if (!token) throw new Error('Your session has expired. Please sign in again.')
+  return token
+}
 
 export default function ProfileScreen() {
   const { colors } = useTheme()
@@ -75,6 +100,47 @@ export default function ProfileScreen() {
   const [listingsLoading, setListingsLoading] = useState(true)
   const [signingOut, setSigningOut] = useState(false)
 
+  // Server profile (GET /user/profile), shared with the rest of the app.
+  const {
+    user,
+    profile: userProfile,
+    refreshProfile,
+    setProfile: setUserProfile,
+  } = useAuth()
+  const [savingName, setSavingName] = useState(false)
+  const [addVehicleOpen, setAddVehicleOpen] = useState(false)
+  const [busyVehicleId, setBusyVehicleId] = useState<string | null>(null)
+  const [editingAddress, setEditingAddress] = useState(false)
+  const [addressInput, setAddressInput] = useState('')
+  const [savingAddress, setSavingAddress] = useState(false)
+
+  const vehicles = userProfile?.vehicles ?? []
+  const savedAddress = userProfile?.address ?? null
+
+  // Keep the header in sync with the shared profile. The avatar keeps its
+  // cache-busted display URL while the stored URL is unchanged.
+  useEffect(() => {
+    if (!userProfile) return
+
+    setProfile((current) => {
+      const storedAvatar = userProfile.avatar_url
+      const avatarUrl = !storedAvatar
+        ? null
+        : current?.avatar_url?.split('?')[0] === storedAvatar
+          ? current.avatar_url
+          : `${storedAvatar}?t=${Date.now()}`
+
+      return {
+        id: userProfile.id,
+        name: userProfile.name ?? 'ParkCity User',
+        email: user?.email ?? userProfile.email ?? '',
+        avatar_url: avatarUrl,
+        created_at: userProfile.created_at ?? '',
+      }
+    })
+    setLoading(false)
+  }, [userProfile, user?.email])
+
   // Fast admin check from local session on mount
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -82,46 +148,24 @@ export default function ProfileScreen() {
     }).catch(() => {})
   }, [])
 
+  // Profile data comes from the shared profile (GET /user/profile). Opening
+  // the tab refreshes it quietly; the header updates through the effect above.
   const loadProfile = useCallback(async () => {
-    setLoading(true)
     try {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) return
 
       setIsAdmin(isAdminEmail(session.user.email))
 
-      const res = await fetch(`${API_BASE_URL}/profile/${session.user.id}`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      })
-
-      let data = null
-      if (res.ok) {
-        data = await res.json()
-      } else {
-        console.warn('profile fetch failed:', res.status)
-      }
-
-      const avatarWithBust = data?.avatar_url
-        ? `${data.avatar_url}?t=${Date.now()}`
-        : null
-
-      setProfile({
-        id: data?.id ?? session.user.id,
-        name: data?.name ?? 'ParkCity User',
-        email: session.user.email ?? '',
-        avatar_url: avatarWithBust,
-        created_at: data?.created_at ?? '',
-      })
-      setNameInput(data?.name ?? 'ParkCity User')
+      await refreshProfile()
     } catch (e) {
       console.error('load profile error:', e)
-    } finally {
-      setLoading(false)
     }
-  }, [])
+  }, [refreshProfile])
 
-  const loadListings = useCallback(async () => {
-    setListingsLoading(true)
+  // quiet: keep the current listings on screen (pull-to-refresh).
+  const loadListings = useCallback(async (quiet = false) => {
+    if (!quiet) setListingsLoading(true)
     try {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) return
@@ -145,24 +189,45 @@ export default function ProfileScreen() {
     }, [loadProfile, loadListings]),
   )
 
-  const saveName = async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) return
+  const [refreshing, setRefreshing] = useState(false)
 
-      const res = await fetch(`${API_BASE_URL}/profile/update`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ name: nameInput }),
+  const handleRefresh = useCallback(async () => {
+    haptics.light()
+    setRefreshing(true)
+    try {
+      await Promise.all([loadProfile(), loadListings(true)])
+    } finally {
+      setRefreshing(false)
+    }
+  }, [loadProfile, loadListings])
+
+  const startEditingName = () => {
+    setNameInput(userProfile?.name ?? profile?.name ?? '')
+    setEditingName(true)
+  }
+
+  const saveName = async () => {
+    const trimmedName = nameInput.trim()
+
+    if (trimmedName.length < 1 || trimmedName.length > NAME_MAX) {
+      showDialog({
+        type: 'warning',
+        title: 'Enter your name',
+        message: `Your name must be 1 to ${NAME_MAX} characters.`,
+      })
+      return
+    }
+
+    if (savingName) return
+    setSavingName(true)
+
+    try {
+      const accessToken = await getAccessToken()
+      const updated = await updateUserProfile(accessToken, {
+        name: trimmedName,
       })
 
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
-
-      setProfile((p) => p ? { ...p, name: nameInput } : p)
+      setUserProfile(updated)
       setEditingName(false)
 
       showDialog({
@@ -174,8 +239,108 @@ export default function ProfileScreen() {
       showDialog({
         type: 'error',
         title: 'Update failed',
-        message: e instanceof Error ? e.message : 'Could not save name.',
+        message: getErrorMessage(e, 'Could not save name.'),
       })
+    } finally {
+      setSavingName(false)
+    }
+  }
+
+  // ---- Vehicles ------------------------------------------------------------
+
+  // Every vehicle change returns the full, ordered list from the server.
+  const applyVehicles = (nextVehicles: Vehicle[]) => {
+    if (!userProfile) return
+    setUserProfile({ ...userProfile, vehicles: nextVehicles })
+  }
+
+  const handleSetPrimary = async (vehicle: Vehicle) => {
+    if (busyVehicleId) return
+    setBusyVehicleId(vehicle.id)
+
+    try {
+      const accessToken = await getAccessToken()
+      const result = await setPrimaryVehicle(accessToken, vehicle.id)
+      haptics.light()
+      applyVehicles(result.vehicles)
+    } catch (e) {
+      showDialog({
+        type: 'error',
+        title: 'Could not update vehicle',
+        message: getErrorMessage(e, 'Please try again.'),
+      })
+    } finally {
+      setBusyVehicleId(null)
+    }
+  }
+
+  const handleDelete = async (vehicle: Vehicle) => {
+    if (busyVehicleId) return
+    setBusyVehicleId(vehicle.id)
+
+    try {
+      const accessToken = await getAccessToken()
+      const result = await deleteVehicle(accessToken, vehicle.id)
+      applyVehicles(result.vehicles)
+    } catch (e) {
+      showDialog({
+        type: 'error',
+        title: 'Could not delete vehicle',
+        message: getErrorMessage(e, 'Please try again.'),
+      })
+    } finally {
+      setBusyVehicleId(null)
+    }
+  }
+
+  const confirmDelete = (vehicle: Vehicle) => {
+    const others = vehicles.length > 1
+    showDialog({
+      type: 'confirmation',
+      title: `Delete ${formatVehicleNumber(vehicle.vehicle_number)}?`,
+      message:
+        vehicle.is_primary && others
+          ? 'Your oldest remaining vehicle will become your primary vehicle.'
+          : 'This vehicle will be removed from your profile.',
+      actions: [
+        { label: 'Cancel', variant: 'secondary' },
+        {
+          label: 'Delete',
+          variant: 'destructive',
+          onPress: () => void handleDelete(vehicle),
+        },
+      ],
+    })
+  }
+
+  // ---- Address -------------------------------------------------------------
+
+  const startEditingAddress = () => {
+    setAddressInput(savedAddress ?? '')
+    setEditingAddress(true)
+  }
+
+  const saveAddress = async () => {
+    if (savingAddress) return
+    setSavingAddress(true)
+
+    try {
+      const accessToken = await getAccessToken()
+      const trimmed = addressInput.trim()
+      const updated = await updateUserProfile(accessToken, {
+        address: trimmed.length > 0 ? trimmed : null,
+      })
+
+      setUserProfile(updated)
+      setEditingAddress(false)
+    } catch (e) {
+      showDialog({
+        type: 'error',
+        title: 'Could not save address',
+        message: getErrorMessage(e, 'Please try again.'),
+      })
+    } finally {
+      setSavingAddress(false)
     }
   }
 
@@ -224,11 +389,13 @@ export default function ProfileScreen() {
       })
 
       setProfile((p) => p ? { ...p, avatar_url: displayUrl } : p)
+      // Keep the shared profile in sync so later updates show the new photo.
+      if (userProfile) setUserProfile({ ...userProfile, avatar_url: cleanUrl })
     } catch (e) {
       showDialog({
         type: 'error',
         title: 'Avatar update failed',
-        message: e instanceof Error ? e.message : 'Could not update avatar.',
+        message: getErrorMessage(e, 'Could not update avatar.'),
       })
     } finally {
       setAvatarLoading(false)
@@ -285,6 +452,16 @@ export default function ProfileScreen() {
       ref={keyboard.scrollRef}
       onScroll={keyboard.handleScroll}
       scrollEventThrottle={16}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void handleRefresh()}
+          tintColor={colors.primary}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.surface}
+          progressViewOffset={insets.top}
+        />
+      }
       style={styles.screen}
       contentContainerStyle={[
         styles.container,
@@ -333,21 +510,28 @@ export default function ProfileScreen() {
               value={nameInput}
               onChangeText={setNameInput}
               autoFocus
+              maxLength={NAME_MAX}
               onFocus={keyboard.revealOnFocus}
               accessibilityLabel="Your name"
             />
             <Pressable
               onPress={() => void saveName()}
+              disabled={savingName}
               style={({ pressed }) => [styles.saveButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Save name"
+              accessibilityState={{ busy: savingName, disabled: savingName }}
             >
-              <Text style={styles.saveButtonText}>Save</Text>
+              {savingName ? (
+                <ActivityIndicator color={colors.white} />
+              ) : (
+                <Text style={styles.saveButtonText}>Save</Text>
+              )}
             </Pressable>
           </View>
         ) : (
           <Pressable
-            onPress={() => setEditingName(true)}
+            onPress={startEditingName}
             style={({ pressed }) => [styles.nameRow, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Edit your name"
@@ -376,6 +560,183 @@ export default function ProfileScreen() {
               year: 'numeric',
             })}
           </Text>
+        )}
+      </View>
+
+      {/* My Vehicles */}
+      <Text style={styles.sectionLabel}>MY VEHICLES</Text>
+
+      <View style={styles.card}>
+        {vehicles.length === 0 ? (
+          <Text style={[styles.emptyText, styles.vehiclesEmpty]}>
+            No vehicles saved yet.
+          </Text>
+        ) : (
+          vehicles.map((vehicle) => {
+            const isBusy = busyVehicleId === vehicle.id
+
+            const plateName = formatVehicleNumber(vehicle.vehicle_number)
+            const actionsDisabled = busyVehicleId !== null
+
+            return (
+              <View key={vehicle.id} style={styles.vehicleRow}>
+                {/* The plate spans the full card width; actions sit below. */}
+                <NumberPlateInput
+                  value={vehicle.vehicle_number}
+                  editable={false}
+                  size="compact"
+                  accessibilityLabel={
+                    vehicle.is_primary ? 'Primary vehicle' : 'Vehicle'
+                  }
+                />
+
+                <View style={styles.vehicleFooter}>
+                  {vehicle.is_primary ? (
+                    <View style={styles.primaryRow}>
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={15}
+                        color={colors.primary}
+                      />
+                      <Text style={styles.primaryText}>Primary vehicle</Text>
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={() => void handleSetPrimary(vehicle)}
+                      disabled={actionsDisabled}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Make ${plateName} your primary vehicle`}
+                      style={({ pressed }) => [
+                        styles.vehicleAction,
+                        pressed && styles.pressed,
+                        actionsDisabled && !isBusy && styles.vehicleActionDisabled,
+                      ]}
+                    >
+                      <Text style={styles.makePrimaryText}>Make primary</Text>
+                    </Pressable>
+                  )}
+
+                  {isBusy ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Pressable
+                      onPress={() => confirmDelete(vehicle)}
+                      disabled={actionsDisabled}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${plateName}`}
+                      style={({ pressed }) => [
+                        styles.vehicleAction,
+                        pressed && styles.pressed,
+                        actionsDisabled && styles.vehicleActionDisabled,
+                      ]}
+                    >
+                      <Text style={styles.removeText}>Remove</Text>
+                    </Pressable>
+                  )}
+                </View>
+              </View>
+            )
+          })
+        )}
+
+        {vehicles.length < MAX_VEHICLES && (
+          <ListRow
+            icon="add-circle-outline"
+            label="Add vehicle"
+            onPress={() => setAddVehicleOpen(true)}
+            disabled={busyVehicleId !== null}
+          />
+        )}
+      </View>
+
+      {/* Address */}
+      <Text style={styles.sectionLabel}>ADDRESS</Text>
+
+      <View style={styles.card}>
+        {editingAddress ? (
+          <View style={styles.addressEdit}>
+            <View style={styles.addressEditHeader}>
+              <Text style={styles.addressEditLabel}>
+                Address <Text style={styles.addressOptional}>(optional)</Text>
+              </Text>
+              <Text style={styles.addressCounter}>
+                {addressInput.length}/{ADDRESS_MAX}
+              </Text>
+            </View>
+
+            <TextInput
+              style={styles.addressInput}
+              value={addressInput}
+              onChangeText={setAddressInput}
+              onFocus={keyboard.revealOnFocus}
+              maxLength={ADDRESS_MAX}
+              multiline
+              autoFocus
+              placeholder="Flat, street, area, city"
+              placeholderTextColor={colors.textSecondary}
+              autoComplete="street-address"
+              textContentType="fullStreetAddress"
+              selectionColor={colors.primary}
+              accessibilityLabel="Address, optional"
+            />
+
+            {addressInput.trim().length === 0 && !!savedAddress && (
+              <Text style={styles.addressHint}>
+                Saving an empty address removes it.
+              </Text>
+            )}
+
+            <View style={styles.addressActions}>
+              <PrimaryButton
+                title="Cancel"
+                variant="outline"
+                onPress={() => setEditingAddress(false)}
+                disabled={savingAddress}
+                style={styles.addressButton}
+              />
+              <PrimaryButton
+                title="Save"
+                onPress={() => void saveAddress()}
+                loading={savingAddress}
+                disabled={savingAddress}
+                style={styles.addressButton}
+              />
+            </View>
+          </View>
+        ) : (
+          <Pressable
+            onPress={startEditingAddress}
+            style={({ pressed }) => [
+              styles.addressRow,
+              pressed && { backgroundColor: colors.surfaceMuted },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={
+              savedAddress ? `Address: ${savedAddress}. Edit` : 'Add address'
+            }
+          >
+            <View style={styles.addressIcon}>
+              <Ionicons name="home-outline" size={18} color={colors.primaryDeep} />
+            </View>
+            <View style={styles.addressText}>
+              <Text
+                style={savedAddress ? styles.addressValue : styles.addressAdd}
+                numberOfLines={3}
+              >
+                {savedAddress ?? 'Add address'}
+              </Text>
+              {!savedAddress && (
+                <Text style={styles.addressOptional}>Optional</Text>
+              )}
+            </View>
+            <Ionicons
+              name={savedAddress ? 'create-outline' : 'chevron-forward'}
+              size={18}
+              color={colors.textSecondary}
+            />
+          </Pressable>
         )}
       </View>
 
@@ -483,6 +844,16 @@ export default function ProfileScreen() {
         loading={signingOut}
         disabled={signingOut}
         style={styles.signOutButton}
+      />
+
+      <AddVehicleSheet
+        visible={addVehicleOpen}
+        vehicles={vehicles}
+        onClose={() => setAddVehicleOpen(false)}
+        onSaved={(nextVehicles) => {
+          applyVehicles(nextVehicles)
+          setAddVehicleOpen(false)
+        }}
       />
     </ScrollView>
   )
@@ -669,6 +1040,135 @@ const createStyles = (colors: typeof lightColors) =>
       fontSize: 11,
       fontWeight: fontWeight.semibold,
     },
+    // Vehicles
+    vehiclesEmpty: {
+      paddingBottom: spacing.sm,
+    },
+    vehicleRow: {
+      // The plate's focus ring adds 5px, so this lines the plate up with
+      // the card's 16px content inset.
+      paddingHorizontal: spacing.md - 5,
+      paddingTop: 12,
+      paddingBottom: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    vehicleFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 36,
+      marginTop: 2,
+      paddingHorizontal: 5,
+    },
+    primaryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    primaryText: {
+      color: colors.primaryDeep,
+      fontSize: 13.5,
+      fontWeight: fontWeight.semibold,
+    },
+    vehicleAction: {
+      minHeight: 36,
+      justifyContent: 'center',
+    },
+    vehicleActionDisabled: {
+      opacity: 0.45,
+    },
+    makePrimaryText: {
+      color: colors.primaryDeep,
+      fontSize: 13.5,
+      fontWeight: fontWeight.semibold,
+    },
+    removeText: {
+      color: colors.errorText,
+      fontSize: 13.5,
+      fontWeight: fontWeight.semibold,
+    },
+
+    // Address
+    addressRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 14,
+    },
+    addressIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primarySoft,
+    },
+    addressText: {
+      flex: 1,
+      minWidth: 0,
+    },
+    addressValue: {
+      color: colors.text,
+      fontSize: 15,
+      lineHeight: 21,
+    },
+    addressAdd: {
+      color: colors.text,
+      fontSize: 15,
+      lineHeight: 21,
+      fontWeight: fontWeight.semibold,
+    },
+    addressOptional: {
+      color: colors.textSecondary,
+      fontSize: typography.caption,
+      fontWeight: fontWeight.regular,
+    },
+    addressEdit: {
+      padding: spacing.md,
+    },
+    addressEditHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.sm,
+    },
+    addressEditLabel: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: fontWeight.semibold,
+    },
+    addressCounter: {
+      color: colors.textSecondary,
+      fontSize: typography.caption,
+    },
+    addressInput: {
+      minHeight: 110,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.textSecondary,
+      backgroundColor: colors.surface,
+      color: colors.text,
+      fontSize: 16,
+      textAlignVertical: 'top',
+    },
+    addressHint: {
+      marginTop: 6,
+      color: colors.textSecondary,
+      fontSize: typography.caption,
+    },
+    addressActions: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      marginTop: spacing.md,
+    },
+    addressButton: {
+      flex: 1,
+    },
+
     signOutButton: {
       marginTop: spacing.lg,
       // Solid surface so the red label keeps AA contrast (ivory alone is 4.3:1).

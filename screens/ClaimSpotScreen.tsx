@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import { useMemo, useRef, useState } from 'react';
 import {
   Image,
@@ -582,7 +584,7 @@ export default function ClaimSpotScreen({ route, navigation }: Props) {
         type: 'error',
         title: 'Could not submit claim',
         message:
-          error instanceof Error ? error.message : 'Please try again.',
+          getErrorMessage(error, 'Please try again.'),
       });
     } finally {
       setLoading(false);
@@ -967,6 +969,7 @@ export default function ClaimSpotScreen({ route, navigation }: Props) {
                     <Switch
                       value={isOpen24Hours}
                       onValueChange={(next) => {
+                        haptics.light();
                         setIsOpen24Hours(next);
                         clearFieldError('operatingHours');
                       }}

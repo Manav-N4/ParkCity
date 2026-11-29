@@ -18,6 +18,7 @@ import {
   typography,
   fontWeight,
 } from '../../constants/tokens';
+import { API_BASE_URL } from '../../lib/api';
 
 export type Suggestion = {
   google_place_id: string;
@@ -29,12 +30,12 @@ type SearchBarProps = {
     suggestion: Suggestion,
     sessionToken: string
   ) => void;
+  placeholder?: string;
 };
-
-const API_BASE_URL = 'https://parkcity.onrender.com';
 
 export default function SearchBar({
   onSelectSuggestion,
+  placeholder = 'Search a destination or area',
 }: SearchBarProps) {
   const { colors } = useTheme();
   const [searchText, setSearchText] = useState('');
@@ -126,7 +127,7 @@ export default function SearchBar({
 
         <TextInput
           style={[styles.input, { color: colors.text }]}
-          placeholder="Search a destination or area"
+          placeholder={placeholder}
           placeholderTextColor={colors.textSecondary}
           value={searchText}
           onChangeText={setSearchText}
@@ -189,6 +190,8 @@ export default function SearchBar({
                   },
                 ]}
                 onPress={() => handleSelectSuggestion(item)}
+                accessibilityRole="button"
+                accessibilityLabel={`Select ${item.description}`}
               >
                 <Ionicons
                   name="location-outline"

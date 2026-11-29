@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -254,9 +256,7 @@ export default function SatisfactionScreen({
         type: 'error',
         title: 'Rating failed',
         message:
-          error instanceof Error
-            ? error.message
-            : 'Could not submit your rating. Please try again.',
+          getErrorMessage(error, 'Could not submit your rating. Please try again.'),
       });
     } finally {
       setIsSubmitting(false);
@@ -339,7 +339,10 @@ export default function SatisfactionScreen({
             {[1, 2, 3, 4, 5].map((star) => (
               <Pressable
                 key={star}
-                onPress={() => setSelectedRating(star)}
+                onPress={() => {
+                  haptics.selection();
+                  setSelectedRating(star);
+                }}
                 disabled={isSubmitting}
                 style={styles.starButton}
                 accessibilityRole="button"
@@ -481,8 +484,8 @@ const createStyles = (colors: typeof lightColors) =>
     },
     subtitle: {
       color: colors.textSecondary,
-      fontSize: typography.small + 1,
-      lineHeight: 22,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
       textAlign: 'center',
       marginTop: spacing.sm,
       maxWidth: 320,
