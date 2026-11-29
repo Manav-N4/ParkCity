@@ -17,6 +17,7 @@ import * as ImagePicker from 'expo-image-picker'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import type { RootStackParamList } from '../App'
 import { useTheme } from '../contexts/ThemeContext'
@@ -86,6 +87,7 @@ export default function ProfileScreen() {
   const { colors } = useTheme()
   const styles = useMemo(() => createStyles(colors), [colors])
   const insets = useSafeAreaInsets()
+  const tabBarHeight = useBottomTabBarHeight()
   const keyboard = useKeyboardAwareScroll()
   const { showDialog } = useDialog()
   const navigation = useNavigation<Nav>()
@@ -467,7 +469,7 @@ export default function ProfileScreen() {
         styles.container,
         {
           paddingTop: insets.top + spacing.md,
-          paddingBottom: spacing.xl + keyboard.keyboardHeight,
+          paddingBottom: spacing.xl + keyboard.keyboardHeight + tabBarHeight,
         },
       ]}
       keyboardShouldPersistTaps="handled"

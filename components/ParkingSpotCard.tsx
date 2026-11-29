@@ -24,6 +24,7 @@ import {
   spacing,
 } from '../constants/tokens';
 import { freeSlotsLabel, type ParkingSpot } from '../types/parking';
+import { availabilityLevel } from '../lib/availability';
 import { getSavedSpots, toggleSavedSpot } from '../lib/api';
 import { supabase } from '../lib/supabase';
 import { useDialog } from '../contexts/DialogContext';
@@ -217,6 +218,7 @@ export default function ParkingSpotCard({
       : 'Parking location';
 
   const slotsText = freeSlotsLabel(spot);
+  const slotsLevel = availabilityLevel(spot);
   const isFull = slotsText === 'Full';
   const offers = spot.offers ?? [];
   const offerText =
@@ -263,7 +265,13 @@ export default function ParkingSpotCard({
                 style={[styles.photoChip, isFull && styles.photoChipFull]}
                 accessibilityLabel={isFull ? 'Parking full' : `${slotsText} slots`}
               >
-                <View style={[styles.slotsDot, isFull && styles.slotsDotFull]} />
+                <View
+                  style={[
+                    styles.slotsDot,
+                    slotsLevel === 'low' && styles.slotsDotLow,
+                    isFull && styles.slotsDotFull,
+                  ]}
+                />
                 <Text style={styles.photoChipText} numberOfLines={1}>
                   {slotsText}
                 </Text>
@@ -440,6 +448,9 @@ const createStyles = (colors: typeof lightColors) =>
       height: 7,
       borderRadius: 4,
       backgroundColor: colors.primary,
+    },
+    slotsDotLow: {
+      backgroundColor: colors.warning,
     },
     slotsDotFull: {
       backgroundColor: colors.error,

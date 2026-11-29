@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import type { CompositeScreenProps } from '@react-navigation/native';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type {
   NativeStackScreenProps,
@@ -61,6 +62,7 @@ export default function SavedScreen({ navigation }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
+  const tabBarHeight = useBottomTabBarHeight();
   const { showDialog } = useDialog();
 
   const [savedSpots, setSavedSpots] = useState<SavedSpot[]>([]);
@@ -285,7 +287,10 @@ export default function SavedScreen({ navigation }: Props) {
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[
+            styles.list,
+            { paddingBottom: spacing.xl + tabBarHeight },
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
