@@ -65,7 +65,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { useDialog } from '../contexts/DialogContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ParkingSpot, type VerificationTier } from '../types/parking';
+import { ParkingSpot, freeSlotsLabel, type VerificationTier } from '../types/parking';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Home'>,
@@ -99,13 +99,9 @@ const destinations = [
   },
 ] as const;
 
-type SponsoredSpotData = {
-  id: string;
-  name: string;
-  address?: string | null;
-  price_per_hour?: number | null;
-  source?: string;
-};
+// The sponsored spot is a full spot from the search API (same shape as
+// results), so it can open the regular details screen.
+type SponsoredSpotData = ParkingSpot;
 
 type NearbyStatus =
   | 'loading'
@@ -856,6 +852,7 @@ export default function HomeScreen({ navigation }: Props) {
             spot.distance != null ? formatDistance(spot.distance) : null;
           const priceText =
             spot.price_per_hour == null ? null : formatPrice(spot.price_per_hour);
+          const slotsText = freeSlotsLabel(spot);
 
           return renderTicket({
             key: spot.google_place_id,
@@ -867,6 +864,7 @@ export default function HomeScreen({ navigation }: Props) {
             accessibilityLabel: [
               spot.name,
               distanceText ? `${distanceText} away` : null,
+              slotsText,
               priceText ?? 'Price not listed',
             ]
               .filter(Boolean)
@@ -885,7 +883,9 @@ export default function HomeScreen({ navigation }: Props) {
             ),
             bottom: (
               <>
-                <Text style={styles.nearbyDistance}>{distanceText ?? ''}</Text>
+                <Text style={styles.nearbyDistance} numberOfLines={1}>
+                  {[distanceText, slotsText].filter(Boolean).join(' · ')}
+                </Text>
                 <Text
                   style={priceText ? styles.nearbyPrice : styles.nearbyNoPrice}
                   numberOfLines={1}
@@ -1280,7 +1280,7 @@ export default function HomeScreen({ navigation }: Props) {
               <SponsoredCard
                 spot={sponsored}
                 onPress={() =>
-                  navigation.navigate('SpotDetail', { spotId: sponsored.id })
+                  navigation.navigate('ParkingDetails', { spot: sponsored })
                 }
               />
             )}

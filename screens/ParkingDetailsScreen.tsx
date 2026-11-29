@@ -32,8 +32,10 @@ import {
   checkInToSpot,
   checkOutFromSpot,
   getSpotDeals,
+  getSpotAvailability,
   type SpotDeal,
 } from '../lib/api';
+import { freeSlotsLabel, type AvailabilityStatus } from '../types/parking';
 import { supabase } from '../lib/supabase';
 import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -86,6 +88,17 @@ export default function ParkingDetailsScreen({
 
   const [toast, setToast] = useState<ToastState>(null);
 
+  // Live availability: starts from the search result, refreshed on focus.
+  const [availability, setAvailability] = useState<{
+    available_count: number | null;
+    total_count: number | null;
+    availability_status?: AvailabilityStatus;
+  }>({
+    available_count: spot.available_count ?? null,
+    total_count: spot.total_count ?? null,
+    availability_status: spot.availability_status,
+  });
+
   // Story 8A: Deals state
   const [deals, setDeals] = useState<SpotDeal[]>([]);
   const [dealAccessToken, setDealAccessToken] = useState<string | null>(null);
@@ -107,6 +120,40 @@ export default function ParkingDetailsScreen({
         setStatusBarStyle('auto');
       };
     }, []),
+  );
+
+  // Refresh availability independently, so a failure never affects the
+  // rest of the screen (the search result values stay in place).
+  useFocusEffect(
+    useCallback(() => {
+      if (!validSpotId) {
+        return undefined;
+      }
+
+      let isActive = true;
+
+      getSpotAvailability(validSpotId)
+        .then((details) => {
+          if (!isActive) return;
+          const next = {
+            available_count: details.available_count,
+            total_count: details.total_count,
+            availability_status: details.availability_status,
+          };
+          // Only replace what's shown with displayable values; a null or
+          // unconfirmed reply keeps the availability from the search result.
+          if (freeSlotsLabel(next) !== null) {
+            setAvailability(next);
+          }
+        })
+        .catch((availabilityError) => {
+          console.error('[ParkCity] Could not load availability:', availabilityError);
+        });
+
+      return () => {
+        isActive = false;
+      };
+    }, [validSpotId]),
   );
 
   useFocusEffect(
@@ -540,6 +587,9 @@ export default function ParkingDetailsScreen({
       ? spot.address
       : 'Parking location';
 
+  const slotsText = freeSlotsLabel(availability);
+  const isFull = slotsText === 'Full';
+
   return (
     <View style={styles.screen}>
       <ScrollView
@@ -677,6 +727,33 @@ export default function ParkingDetailsScreen({
             </View>
           </View>
 
+          {/* Live availability (shown only when it's known) */}
+          {slotsText && (
+            <View style={[styles.pricePanel, styles.availabilityPanel]}>
+              <View style={styles.priceText}>
+                <Text style={styles.priceLabel}>Live availability</Text>
+                <Text style={[styles.availabilityValue, isFull && styles.availabilityFull]}>
+                  {isFull
+                    ? 'Full right now'
+                    : `${availability.available_count} of ${availability.total_count} slots free`}
+                </Text>
+                <Text style={styles.availabilityMeta}>
+                  {availability.availability_status === 'live'
+                    ? 'Updated in the last 30 minutes'
+                    : 'Updated in the last few hours'}
+                </Text>
+              </View>
+
+              <View style={[styles.priceIcon, isFull && styles.availabilityIconFull]}>
+                <Ionicons
+                  name="car-outline"
+                  size={20}
+                  color={isFull ? colors.error : colors.primaryDeep}
+                />
+              </View>
+            </View>
+          )}
+
           {/* Actions */}
           <View style={styles.actionsCard}>
             <ListRow
@@ -715,12 +792,18 @@ export default function ParkingDetailsScreen({
               </Text>
 
               {deals.map((deal) => (
-                <DealCard
-                  key={deal.id}
-                  deal={deal}
-                  spotId={validSpotId}
-                  accessToken={dealAccessToken}
-                />
+                <View key={deal.id}>
+                  {!!deal.redemption_code_prefix && (
+                    <Text style={styles.dealCode}>
+                      Offer code {deal.redemption_code_prefix}
+                    </Text>
+                  )}
+                  <DealCard
+                    deal={deal}
+                    spotId={validSpotId}
+                    accessToken={dealAccessToken}
+                  />
+                </View>
               ))}
             </View>
           )}
@@ -926,6 +1009,29 @@ const createStyles = (colors: typeof lightColors) =>
       justifyContent: 'center',
     },
 
+    // Live availability
+    availabilityPanel: {
+      marginTop: spacing.md,
+    },
+    availabilityValue: {
+      color: colors.primaryDeep,
+      fontSize: 20,
+      lineHeight: 26,
+      fontWeight: fontWeight.bold,
+      letterSpacing: letterSpacing.snug,
+    },
+    availabilityFull: {
+      color: colors.error,
+    },
+    availabilityMeta: {
+      color: colors.textSecondary,
+      fontSize: typography.caption,
+      lineHeight: typography.captionLineHeight,
+    },
+    availabilityIconFull: {
+      backgroundColor: colors.errorSoft,
+    },
+
     // Actions
     actionsCard: {
       marginTop: spacing.md,
@@ -939,6 +1045,13 @@ const createStyles = (colors: typeof lightColors) =>
     // Offers
     dealsSection: {
       marginTop: spacing.xl,
+    },
+    dealCode: {
+      color: colors.goldDeep,
+      fontSize: typography.caption,
+      lineHeight: typography.captionLineHeight,
+      fontWeight: fontWeight.semibold,
+      marginBottom: 6,
     },
     dealsHeading: {
       color: colors.text,

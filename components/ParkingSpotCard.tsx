@@ -23,7 +23,7 @@ import {
   shadow,
   spacing,
 } from '../constants/tokens';
-import type { ParkingSpot } from '../types/parking';
+import { freeSlotsLabel, type ParkingSpot } from '../types/parking';
 import { getSavedSpots, toggleSavedSpot } from '../lib/api';
 import { supabase } from '../lib/supabase';
 import { useDialog } from '../contexts/DialogContext';
@@ -216,6 +216,16 @@ export default function ParkingSpotCard({
       ? spot.address
       : 'Parking location';
 
+  const slotsText = freeSlotsLabel(spot);
+  const isFull = slotsText === 'Full';
+  const offers = spot.offers ?? [];
+  const offerText =
+    offers.length === 0
+      ? null
+      : offers.length === 1
+        ? offers[0].discount_label
+        : `${offers[0].discount_label} +${offers.length - 1}`;
+
   return (
     <Pressable
       onPress={handlePress}
@@ -245,6 +255,36 @@ export default function ParkingSpotCard({
         <View style={styles.badgePosition}>
           <VerificationBadge tier={verificationTier} variant="onImage" />
         </View>
+
+        {(slotsText || offerText) && (
+          <View style={styles.photoChips} pointerEvents="none">
+            {slotsText ? (
+              <View
+                style={[styles.photoChip, isFull && styles.photoChipFull]}
+                accessibilityLabel={isFull ? 'Parking full' : `${slotsText} slots`}
+              >
+                <View style={[styles.slotsDot, isFull && styles.slotsDotFull]} />
+                <Text style={styles.photoChipText} numberOfLines={1}>
+                  {slotsText}
+                </Text>
+              </View>
+            ) : (
+              <View />
+            )}
+
+            {offerText && (
+              <View
+                style={[styles.photoChip, styles.offerChip]}
+                accessibilityLabel={`Offer: ${offers.map((o) => o.discount_label).join(', ')}`}
+              >
+                <Ionicons name="pricetag" size={12} color={colors.goldDeep} />
+                <Text style={[styles.photoChipText, styles.offerChipText]} numberOfLines={1}>
+                  {offerText}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
 
         <Pressable
           accessibilityRole="button"
@@ -363,6 +403,52 @@ const createStyles = (colors: typeof lightColors) =>
       zIndex: 3,
       elevation: 3,
       maxWidth: '72%',
+    },
+    photoChips: {
+      position: 'absolute',
+      left: 12,
+      right: 12,
+      bottom: 10,
+      zIndex: 3,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    photoChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      maxWidth: '60%',
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: radius.pill,
+      backgroundColor: colors.surface,
+      ...shadow.sm,
+    },
+    photoChipFull: {
+      backgroundColor: colors.errorSoft,
+    },
+    photoChipText: {
+      color: colors.text,
+      fontSize: 12,
+      lineHeight: 16,
+      fontWeight: fontWeight.semibold,
+    },
+    slotsDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+      backgroundColor: colors.primary,
+    },
+    slotsDotFull: {
+      backgroundColor: colors.error,
+    },
+    offerChip: {
+      backgroundColor: colors.champagneSoft,
+    },
+    offerChipText: {
+      color: colors.goldDeep,
     },
     favoriteButton: {
       position: 'absolute',

@@ -3,6 +3,24 @@ const router = express.Router()
 const { encode } = require('geohash-kit')
 const supabase = require('../supabase')
 const { withPhotoLookup } = require('../lib/spotPhotos')
+const { isDemoMode, demoPrice, demoAvailability, demoTier } = require('../lib/demoMode')
+const {
+  buildSearchResults,
+  attributePrice,
+  countActiveSessions,
+} = require('../lib/spotEnrichment')
+
+// Enriches and ranks results and picks a sponsored spot near the
+// destination. If enrichment fails, the plain results are still returned.
+async function searchResponse(lat, lng, spots) {
+  try {
+    const { spots: ranked, sponsored } = await buildSearchResults(lat, lng, spots)
+    return { spots: ranked.map(withPhotoLookup), sponsored: withPhotoLookup(sponsored) }
+  } catch (error) {
+    console.error('search enrichment error:', error)
+    return { spots: (spots || []).map(withPhotoLookup), sponsored: null }
+  }
+}
 
 async function mergePrices(spots) {
   if (!spots || spots.length === 0) return []
@@ -271,22 +289,7 @@ router.post('/', async (req, res) => {
       const cachedSpots = data[0].cached_spots || []
       const mergedCachedSpots = await mergePrices(cachedSpots)
 
-      // fetch sponsored spot for this geohash area
-      const now = new Date().toISOString()
-      const { data: sponsored } = await supabase
-        .from('sponsored_spots')
-        .select('spot_id, parking_spots(id, name, address, price_per_hour, source, google_place_id)')
-        .eq('monthly_fee_paid', true)
-        .lte('active_from', now)
-        .gte('active_until', now)
-        .maybeSingle()
-
-      const sponsoredSpot = sponsored?.parking_spots ?? null
-
-      return res.json({
-        spots: mergedCachedSpots.map(withPhotoLookup),
-        sponsored: withPhotoLookup(sponsoredSpot),
-      })
+      return res.json(await searchResponse(lat, lng, mergedCachedSpots))
     }
 
     const API_KEY = process.env.GOOGLE_PLACES_API_KEY
@@ -360,22 +363,7 @@ await supabase.from('cached_parking_spots').upsert({
   last_fetched_at: new Date().toISOString(),
 })
 
-// fetch sponsored spot for this geohash area
-const now = new Date().toISOString()
-const { data: sponsored } = await supabase
-  .from('sponsored_spots')
-  .select('spot_id, parking_spots(id, name, address, price_per_hour, source, google_place_id)')
-  .eq('monthly_fee_paid', true)
-  .lte('active_from', now)
-  .gte('active_until', now)
-  .maybeSingle()
-
-const sponsoredSpot = sponsored?.parking_spots ?? null
-
-return res.json({
-  spots: spotsWithIds.map(withPhotoLookup),
-  sponsored: withPhotoLookup(sponsoredSpot),
-})
+return res.json(await searchResponse(lat, lng, spotsWithIds))
 } catch (error) {
   res.status(500).json({ error: error.message })
 }
@@ -399,10 +387,29 @@ router.get('/:id', async (req, res) => {
     const { attributes, verification_tier } = await resolveAttributes(id)
     const amenities = await getAmenities(spot)
 
+    const detail = { ...spot }
+    let tier = verification_tier
+
+    // Real price from attributes when the column is empty.
+    if (detail.price_per_hour == null) {
+      const fromAttributes = attributePrice({ fields: attributes })
+      if (fromAttributes != null) detail.price_per_hour = fromAttributes
+    }
+
+    // Demo fallbacks only where real data is missing.
+    if (isDemoMode()) {
+      if (detail.price_per_hour == null) detail.price_per_hour = demoPrice(id)
+      if (detail.available_count == null || detail.total_count == null) {
+        const active = (await countActiveSessions([id])).get(id) || 0
+        Object.assign(detail, demoAvailability(id, active))
+      }
+      if (tier === 'unverified' || tier === 'google_raw') tier = demoTier(id) ?? tier
+    }
+
     return res.json({
-      ...withPhotoLookup(spot),
+      ...withPhotoLookup(detail),
       attributes,
-      verification_tier,
+      verification_tier: tier,
       amenities,
     })
   } catch (error) {
