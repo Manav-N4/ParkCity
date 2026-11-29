@@ -1,4 +1,6 @@
 
+import { haptics } from '../lib/haptics';
+import { getErrorMessage } from '../lib/errorMessage';
 import {
   Linking,
   StyleSheet,
@@ -11,7 +13,6 @@ import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Location from 'expo-location';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { setStatusBarStyle } from 'expo-status-bar';
@@ -45,7 +46,7 @@ import {
   spacing,
   typography,
 } from '../constants/tokens';
-import { PARKING_PLACEHOLDER_URI } from '../constants/images';
+import SpotImage from '../components/ui/SpotImage';
 
 type Props = NativeStackScreenProps<
   RootStackParamList,
@@ -281,6 +282,7 @@ export default function ParkingDetailsScreen({
       );
 
       setIsSaved(!isSaved);
+      haptics.light();
     } catch (error) {
       console.error('Could not update saved spot:', error);
 
@@ -288,9 +290,7 @@ export default function ParkingDetailsScreen({
         type: 'error',
         title: 'Something went wrong',
         message:
-          error instanceof Error
-            ? error.message
-            : 'Could not update your saved spots. Please try again.',
+          getErrorMessage(error, 'Could not update your saved spots. Please try again.'),
       });
     } finally {
       setIsSaving(false);
@@ -417,6 +417,8 @@ export default function ParkingDetailsScreen({
         location.coords.longitude,
       );
 
+      haptics.success();
+
       // Navigate to the reminder screen after successful check-in.
       navigation.replace('SetReminder', {
         sessionId: result.session_id,
@@ -428,9 +430,7 @@ export default function ParkingDetailsScreen({
 
       setToast({
         message:
-          error instanceof Error
-            ? error.message
-            : 'Something went wrong. Please try again.',
+          getErrorMessage(error, 'Something went wrong. Please try again.'),
         type: 'error',
       });
     } finally {
@@ -548,16 +548,13 @@ export default function ParkingDetailsScreen({
         showsVerticalScrollIndicator={false}
       >
         {/* Photo hero */}
-        <View style={styles.hero}>
-          <Image
-            source={{ uri: PARKING_PLACEHOLDER_URI }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            transition={200}
-            cachePolicy="memory-disk"
-            accessible={false}
-          />
-
+        <SpotImage
+          lookupUrl={spot.photo_lookup_url}
+          variant="hero"
+          style={styles.hero}
+          // The information sheet overlaps the bottom of the hero.
+          creditsBottom={SHEET_OVERLAP + spacing.sm}
+        >
           <View style={styles.heroTint} pointerEvents="none" />
 
           <LinearGradient
@@ -613,7 +610,7 @@ export default function ParkingDetailsScreen({
               color={isSaved ? colors.error : colors.textSecondary}
             />
           </Pressable>
-        </View>
+        </SpotImage>
 
         {/* Information sheet */}
         <View style={styles.sheet}>
