@@ -1,6 +1,10 @@
 
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { StyleSheet } from 'react-native';
+import {
+  BottomTabBar,
+  createBottomTabNavigator,
+} from '@react-navigation/bottom-tabs';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,10 +13,12 @@ import SavedScreen from '../screens/SavedScreen';
 import ParkingHistoryScreen from '../screens/ParkingHistoryScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 
+import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import {
   fontWeight,
   letterSpacing,
+  radius,
   shadow,
   size,
   spacing,
@@ -40,9 +46,22 @@ const TAB_ICONS: Record<
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
+// Widest the floating tab pill gets; fits four labelled tabs comfortably.
+const PILL_MAX_WIDTH = 320;
+
 export default function MainTabNavigator() {
   const { colors } = useTheme();
+  const { profile } = useAuth();
   const insets = useSafeAreaInsets();
+  const avatarUrl = profile?.avatar_url ?? null;
+  const { width: windowWidth } = useWindowDimensions();
+
+  // Compact centered pill: never wider than PILL_MAX_WIDTH, and always a
+  // clear gap from both side edges.
+  const pillWidth = Math.min(
+    PILL_MAX_WIDTH,
+    windowWidth - spacing.lg * 2,
+  );
 
   // Keep labels clear of the Android gesture bar / iOS home indicator.
   const bottomPadding = Math.max(insets.bottom, spacing.sm);
@@ -50,32 +69,73 @@ export default function MainTabNavigator() {
   return (
     <Tab.Navigator
       initialRouteName="Home"
+      // The pill handles its own spacing, so don't add the bottom inset.
+      safeAreaInsets={{ bottom: 0 }}
+      // Dock the tab bar in a centered, fixed-width container that floats
+      // above the content. The tab bar itself is the pill inside it.
+      tabBar={(props) => (
+        <View
+          pointerEvents="box-none"
+          style={[styles.tabBarDock, { bottom: bottomPadding }]}
+        >
+          <View style={{ width: pillWidth }}>
+            <BottomTabBar {...props} />
+          </View>
+        </View>
+      )}
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarActiveTintColor: colors.primaryDeep,
         tabBarInactiveTintColor: colors.textSecondary,
+        // The pill itself (positioned by the dock above). Screens add bottom
+        // clearance so their scrolling lists are never hidden under it.
         tabBarStyle: {
-          backgroundColor: colors.surface,
-          borderTopColor: colors.border,
-          borderTopWidth: StyleSheet.hairlineWidth,
-          height: size.tabBarHeight + bottomPadding,
+          height: size.tabBarHeight + 10,
           paddingTop: spacing.sm,
-          paddingBottom: bottomPadding,
+          paddingBottom: spacing.sm,
+          // Keep the outer labels clear of the rounded ends.
+          paddingHorizontal: spacing.md,
+          borderRadius: radius.pill,
+          borderTopWidth: 0,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: colors.border,
+          backgroundColor: colors.surface,
           ...shadow.md,
-          shadowOffset: { width: 0, height: -2 },
+          shadowOffset: { width: 0, height: 6 },
+          elevation: 12,
+        },
+        tabBarItemStyle: {
+          paddingVertical: 2,
         },
         tabBarLabelStyle: {
-          fontSize: 11,
+          fontSize: 12.5,
           fontWeight: fontWeight.semibold,
           letterSpacing: letterSpacing.wide,
+          marginTop: 2,
         },
         tabBarIcon: ({ color, focused }) => {
+          // Profile tab shows the user's photo once they've set one.
+          if (route.name === 'Profile' && avatarUrl) {
+            return (
+              <Image
+                source={{ uri: avatarUrl }}
+                style={[
+                  styles.tabAvatar,
+                  { borderColor: focused ? color : 'transparent' },
+                ]}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                accessible={false}
+              />
+            );
+          }
+
           const [focusedIcon, unfocusedIcon] = TAB_ICONS[route.name];
 
           return (
             <Ionicons
               name={focused ? focusedIcon : unfocusedIcon}
-              size={size.iconLarge - 2}
+              size={size.iconLarge + 3}
               color={color}
             />
           );
@@ -108,3 +168,19 @@ export default function MainTabNavigator() {
     </Tab.Navigator>
   );
 }
+
+const styles = StyleSheet.create({
+  // Full-width, touch-transparent strip that centers the pill.
+  tabBarDock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  tabAvatar: {
+    width: 29,
+    height: 29,
+    borderRadius: 14.5,
+    borderWidth: 2,
+  },
+});

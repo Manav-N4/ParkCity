@@ -29,6 +29,7 @@ import ReportIssueScreen from './screens/ReportIssueScreen';
 import SetReminderScreen from './screens/SetReminderScreen';
 import SatisfactionScreen from './screens/SatisfactionScreen';
 import AdminPaymentScreen from './screens/AdminPaymentScreen';
+import NotificationsScreen from './screens/NotificationsScreen';
 import SettingsScreen from './screens/SettingsScreen';
 import LegalScreen from './screens/LegalScreen';
 import CreateListingScreen from './screens/CreateListingScreen';
@@ -46,6 +47,7 @@ import { colors } from './constants/tokens';
 
 import type { ParkingSpot } from './types/parking';
 import type { ParkingHistoryItem } from './lib/api';
+import { addNotification } from './lib/notificationsStore';
 
 export type RootStackParamList = {
   Welcome: undefined;
@@ -86,6 +88,7 @@ export type RootStackParamList = {
   CreateListing: undefined;
   Consent: undefined;
   OnboardingForm: undefined;
+  Notifications: undefined;
 };
 
 type PostLoginDestination = NonNullable<
@@ -297,6 +300,30 @@ function AppNavigator() {
     };
   }, [session, consentGiven, onboardingDone, navigationReady]);
 
+  // Save every incoming notification to the on-device inbox.
+  useEffect(() => {
+    const store = (notification: Notifications.Notification) => {
+      const content = notification.request.content;
+      void addNotification({
+        id: notification.request.identifier,
+        title: content.title,
+        body: content.body,
+      });
+    };
+
+    const receivedSub =
+      Notifications.addNotificationReceivedListener(store);
+    const responseSub =
+      Notifications.addNotificationResponseReceivedListener((response) =>
+        store(response.notification),
+      );
+
+    return () => {
+      receivedSub.remove();
+      responseSub.remove();
+    };
+  }, []);
+
   // Listen for notification taps.
   useEffect(() => {
     const subscription =
@@ -494,6 +521,11 @@ function AppNavigator() {
               <Stack.Screen
                 name="Settings"
                 component={SettingsScreen}
+              />
+
+              <Stack.Screen
+                name="Notifications"
+                component={NotificationsScreen}
               />
 
               <Stack.Screen

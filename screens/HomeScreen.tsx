@@ -24,7 +24,10 @@ import {
   useFocusEffect,
   type CompositeScreenProps,
 } from '@react-navigation/native';
-import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import {
+  useBottomTabBarHeight,
+  type BottomTabScreenProps,
+} from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 import type { RootStackParamList } from '../App';
@@ -39,7 +42,6 @@ import SkeletonCard from '../components/ui/SkeletonCard';
 import EmptyState from '../components/ui/EmptyState';
 import CitySkyline from '../components/ui/CitySkyline';
 import { useTheme } from '../contexts/ThemeContext';
-import { useAuth } from '../contexts/AuthContext';
 import {
   colors as lightColors,
   fontWeight,
@@ -66,6 +68,8 @@ import { supabase } from '../lib/supabase';
 import { useDialog } from '../contexts/DialogContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ParkingSpot, freeSlotsLabel, type VerificationTier } from '../types/parking';
+import { availabilityLevel } from '../lib/availability';
+import { useNotifications } from '../lib/notificationsStore';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Home'>,
@@ -160,12 +164,28 @@ const VERIFICATION_TIERS: VerificationTier[] = [
   'unverified',
 ];
 
-// Ticket card geometry: photo band, top block, tear line, bottom row.
-const TICKET_PHOTO_HEIGHT = 92;
-const TICKET_TOP_HEIGHT = 88;
-const TICKET_TEAR_HEIGHT = 14;
-const TICKET_NOTCH_SIZE = 14;
+// Ticket card geometry: photo band, body, tear line, fields stub.
+const TICKET_PHOTO_HEIGHT = 86;
+const TICKET_TOP_HEIGHT = 96;
+const TICKET_TEAR_HEIGHT = 16;
+const TICKET_BOTTOM_HEIGHT = 46;
+const TICKET_NOTCH_SIZE = 16;
+const TICKET_HEIGHT =
+  TICKET_PHOTO_HEIGHT +
+  TICKET_TOP_HEIGHT +
+  TICKET_TEAR_HEIGHT +
+  TICKET_BOTTOM_HEIGHT;
 const TICKET_DASHES = Array.from({ length: 12 }, (_, index) => index);
+
+// Scalloped side edges, like a real ticket's torn perforation.
+const SCALLOP_DIAMETER = 10;
+const SCALLOP_SPACING = 15;
+// Scallops only run down the paper part, below the photo band.
+const SCALLOP_COUNT = Math.round(
+  (TICKET_HEIGHT - TICKET_PHOTO_HEIGHT) / SCALLOP_SPACING,
+);
+const SCALLOPS = Array.from({ length: SCALLOP_COUNT }, (_, index) => index);
+
 
 // "17 Nov", or "17 Nov 2025" when not this year.
 function formatParkedDate(iso: string) {
@@ -199,7 +219,7 @@ export default function HomeScreen({ navigation }: Props) {
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
+  const tabBarHeight = useBottomTabBarHeight();
 
   const [parkingSpots, setParkingSpots] = useState<ParkingSpot[]>([]);
   const [sponsored, setSponsored] = useState<SponsoredSpotData | null>(null);
@@ -253,21 +273,8 @@ export default function HomeScreen({ navigation }: Props) {
     setResultsPhotoLimit(visibleCardLimit(0, windowHeight));
   }, [parkingSpots, windowHeight]);
 
-  // First letter of the signed-in user's name or email, for the avatar.
-  const profileInitial = useMemo(() => {
-    const metadata = user?.user_metadata;
-    const candidates: unknown[] = [
-      metadata?.full_name,
-      metadata?.name,
-      user?.email,
-    ];
-    const value = candidates.find(
-      (candidate): candidate is string =>
-        typeof candidate === 'string' && candidate.trim().length > 0
-    );
-
-    return value ? value.trim().charAt(0).toUpperCase() : null;
-  }, [user]);
+  // Unread count for the header notifications bell.
+  const { unread: unreadNotifications } = useNotifications();
 
   const loadActiveSession = useCallback(async () => {
     try {
@@ -692,6 +699,8 @@ export default function HomeScreen({ navigation }: Props) {
           ))}
         </View>
         <View style={styles.ticketBottom}>{bottom}</View>
+
+        {/* Perforation notches at the tear line */}
         <View
           style={[styles.ticketNotch, styles.ticketNotchLeft]}
           pointerEvents="none"
@@ -700,6 +709,24 @@ export default function HomeScreen({ navigation }: Props) {
           style={[styles.ticketNotch, styles.ticketNotchRight]}
           pointerEvents="none"
         />
+
+        {/* Scalloped side edges, like a real ticket */}
+        <View
+          style={[styles.scallopEdge, styles.scallopLeft]}
+          pointerEvents="none"
+        >
+          {SCALLOPS.map((s) => (
+            <View key={`l${s}`} style={styles.scallopDot} />
+          ))}
+        </View>
+        <View
+          style={[styles.scallopEdge, styles.scallopRight]}
+          pointerEvents="none"
+        >
+          {SCALLOPS.map((s) => (
+            <View key={`r${s}`} style={styles.scallopDot} />
+          ))}
+        </View>
       </>
     );
 
@@ -853,6 +880,7 @@ export default function HomeScreen({ navigation }: Props) {
           const priceText =
             spot.price_per_hour == null ? null : formatPrice(spot.price_per_hour);
           const slotsText = freeSlotsLabel(spot);
+          const slotsLevel = availabilityLevel(spot);
 
           return renderTicket({
             key: spot.google_place_id,
@@ -879,20 +907,38 @@ export default function HomeScreen({ navigation }: Props) {
                     {spot.address}
                   </Text>
                 )}
+                {slotsText && (
+                  <View style={styles.ticketSlotRow}>
+                    <View
+                      style={[
+                        styles.ticketSlotDot,
+                        slotsLevel === 'low' && styles.ticketSlotDotLow,
+                        slotsLevel === 'full' && styles.ticketSlotDotFull,
+                      ]}
+                    />
+                    <Text style={styles.ticketSlotText} numberOfLines={1}>
+                      {slotsText}
+                    </Text>
+                  </View>
+                )}
               </>
             ),
             bottom: (
-              <>
-                <Text style={styles.nearbyDistance} numberOfLines={1}>
-                  {[distanceText, slotsText].filter(Boolean).join(' · ')}
-                </Text>
-                <Text
-                  style={priceText ? styles.nearbyPrice : styles.nearbyNoPrice}
-                  numberOfLines={1}
-                >
-                  {priceText ?? 'Price not listed'}
-                </Text>
-              </>
+              <View style={styles.ticketFields}>
+                <View style={styles.ticketField}>
+                  <Text style={styles.ticketFieldLabel}>DISTANCE</Text>
+                  <Text style={styles.ticketFieldValue} numberOfLines={1}>
+                    {distanceText ?? '—'}
+                  </Text>
+                </View>
+                <View style={styles.ticketFieldDivider} />
+                <View style={[styles.ticketField, styles.ticketFieldRight]}>
+                  <Text style={styles.ticketFieldLabel}>RATE</Text>
+                  <Text style={styles.ticketFieldValue} numberOfLines={1}>
+                    {priceText ?? '—'}
+                  </Text>
+                </View>
+              </View>
             ),
           });
         })}
@@ -959,14 +1005,17 @@ export default function HomeScreen({ navigation }: Props) {
                 </>
               ),
               bottom: (
-                <>
-                  <Text style={styles.nearbyDistance} numberOfLines={1}>
-                    {parkedDate ? `Parked ${parkedDate}` : 'Parked before'}
-                  </Text>
+                <View style={styles.ticketFields}>
+                  <View style={styles.ticketField}>
+                    <Text style={styles.ticketFieldLabel}>LAST PARKED</Text>
+                    <Text style={styles.ticketFieldValue} numberOfLines={1}>
+                      {parkedDate ?? 'Earlier'}
+                    </Text>
+                  </View>
                   {isOpening && (
                     <ActivityIndicator size="small" color={colors.primary} />
                   )}
-                </>
+                </View>
               ),
             });
           })}
@@ -1029,9 +1078,9 @@ export default function HomeScreen({ navigation }: Props) {
         contentContainerStyle={[
           styles.content,
           {
-            paddingBottom: activeSession
-              ? ACTIVE_BUBBLE_CLEARANCE
-              : spacing.lg,
+            paddingBottom:
+              (activeSession ? ACTIVE_BUBBLE_CLEARANCE : spacing.lg) +
+              tabBarHeight,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -1067,25 +1116,31 @@ export default function HomeScreen({ navigation }: Props) {
             </View>
 
             <Pressable
-              onPress={() => navigation.navigate('Profile')}
+              onPress={() => navigation.navigate('Notifications')}
               style={({ pressed }) => [
                 styles.avatar,
                 pressed && styles.avatarPressed,
               ]}
               accessibilityRole="button"
-              accessibilityLabel="Profile"
+              accessibilityLabel={
+                unreadNotifications > 0
+                  ? `Notifications, ${unreadNotifications} unread`
+                  : 'Notifications'
+              }
               hitSlop={6}
             >
-              {profileInitial ? (
-                <Text style={styles.avatarInitial}>
-                  {profileInitial}
-                </Text>
-              ) : (
-                <Ionicons
-                  name="person"
-                  size={20}
-                  color={colors.goldDeep}
-                />
+              <Ionicons
+                name="notifications-outline"
+                size={22}
+                color={colors.goldDeep}
+              />
+
+              {unreadNotifications > 0 && (
+                <View style={styles.notifBadge}>
+                  <Text style={styles.notifBadgeText}>
+                    {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                  </Text>
+                </View>
               )}
             </Pressable>
           </View>
@@ -1308,6 +1363,7 @@ export default function HomeScreen({ navigation }: Props) {
           }
           style={({ pressed }) => [
             styles.activeBubble,
+            { bottom: tabBarHeight + spacing.sm },
             pressed && styles.activeBubblePressed,
           ]}
           accessibilityRole="button"
@@ -1412,9 +1468,24 @@ const createStyles = (colors: typeof lightColors) =>
       transform: [{ scale: 0.96 }],
     },
 
-    avatarInitial: {
-      color: colors.goldDeep,
-      fontSize: 16,
+    notifBadge: {
+      position: 'absolute',
+      top: -2,
+      right: -2,
+      minWidth: 18,
+      height: 18,
+      borderRadius: 9,
+      paddingHorizontal: 4,
+      backgroundColor: colors.error,
+      borderWidth: 1.5,
+      borderColor: colors.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    notifBadgeText: {
+      color: colors.white,
+      fontSize: 10,
+      lineHeight: 13,
       fontWeight: fontWeight.bold,
     },
 
@@ -1485,11 +1556,13 @@ const createStyles = (colors: typeof lightColors) =>
     // Ticket card
     ticketCard: {
       width: NEARBY_CARD_WIDTH,
-      borderRadius: radius.lg,
+      height: TICKET_HEIGHT,
+      borderRadius: 4,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       backgroundColor: colors.surface,
       overflow: 'hidden',
+      ...shadow.sm,
     },
 
     ticketCardPressed: {
@@ -1507,8 +1580,9 @@ const createStyles = (colors: typeof lightColors) =>
 
     ticketTop: {
       height: TICKET_TOP_HEIGHT,
-      paddingHorizontal: 14,
-      paddingTop: 14,
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: 10,
     },
 
     ticketTear: {
@@ -1535,8 +1609,6 @@ const createStyles = (colors: typeof lightColors) =>
       width: TICKET_NOTCH_SIZE,
       height: TICKET_NOTCH_SIZE,
       borderRadius: TICKET_NOTCH_SIZE / 2,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
       backgroundColor: colors.background,
     },
 
@@ -1548,14 +1620,66 @@ const createStyles = (colors: typeof lightColors) =>
       right: -TICKET_NOTCH_SIZE / 2,
     },
 
+    // Scalloped side edges, like a torn ticket.
+    scallopEdge: {
+      position: 'absolute',
+      top: TICKET_PHOTO_HEIGHT,
+      bottom: 0,
+      width: SCALLOP_DIAMETER,
+      justifyContent: 'space-around',
+      alignItems: 'center',
+    },
+    scallopLeft: {
+      left: -SCALLOP_DIAMETER / 2,
+    },
+    scallopRight: {
+      right: -SCALLOP_DIAMETER / 2,
+    },
+    scallopDot: {
+      width: SCALLOP_DIAMETER,
+      height: SCALLOP_DIAMETER,
+      borderRadius: SCALLOP_DIAMETER / 2,
+      backgroundColor: colors.background,
+      // Outline the bite so the scalloped edge is clearly drawn.
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+    },
+
+    // Bottom stub: labelled "form" fields + ticket number.
     ticketBottom: {
-      minHeight: 40,
+      height: TICKET_BOTTOM_HEIGHT,
+      paddingHorizontal: 16,
+      justifyContent: 'center',
+    },
+    ticketFields: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: spacing.sm,
-      paddingHorizontal: 14,
-      paddingBottom: 12,
+    },
+    ticketField: {
+      flex: 1,
+    },
+    ticketFieldRight: {
+      alignItems: 'flex-end',
+    },
+    ticketFieldDivider: {
+      width: StyleSheet.hairlineWidth,
+      alignSelf: 'stretch',
+      backgroundColor: colors.border,
+      marginHorizontal: 10,
+    },
+    ticketFieldLabel: {
+      color: colors.textSecondary,
+      fontSize: 9,
+      lineHeight: 12,
+      letterSpacing: 1,
+      fontWeight: fontWeight.semibold,
+    },
+    ticketFieldValue: {
+      color: colors.text,
+      fontSize: 13,
+      lineHeight: 17,
+      fontWeight: fontWeight.bold,
+      marginTop: 1,
     },
 
     // Recent searches
@@ -1602,6 +1726,8 @@ const createStyles = (colors: typeof lightColors) =>
       fontSize: 15,
       lineHeight: 20,
       fontWeight: fontWeight.semibold,
+      // Reserve two lines so address + availability align across all cards.
+      minHeight: 40,
     },
 
     nearbyAddress: {
@@ -1611,6 +1737,33 @@ const createStyles = (colors: typeof lightColors) =>
       marginTop: 3,
     },
 
+
+    // Live availability line, pinned to the bottom of the top stub so it
+    // sits at the same height on every card, just above the tear line.
+    ticketSlotRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: 'auto',
+    },
+    ticketSlotDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+      backgroundColor: colors.primary,
+    },
+    ticketSlotDotLow: {
+      backgroundColor: colors.warning,
+    },
+    ticketSlotDotFull: {
+      backgroundColor: colors.error,
+    },
+    ticketSlotText: {
+      color: colors.text,
+      fontSize: 12.5,
+      lineHeight: 16,
+      fontWeight: fontWeight.semibold,
+    },
 
     nearbyDistance: {
       color: colors.textSecondary,

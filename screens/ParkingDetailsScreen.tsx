@@ -36,6 +36,7 @@ import {
   type SpotDeal,
 } from '../lib/api';
 import { freeSlotsLabel, type AvailabilityStatus } from '../types/parking';
+import { availabilityLevel, updatedAgoLabel } from '../lib/availability';
 import { supabase } from '../lib/supabase';
 import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -93,10 +94,12 @@ export default function ParkingDetailsScreen({
     available_count: number | null;
     total_count: number | null;
     availability_status?: AvailabilityStatus;
+    availability_updated_at?: string | null;
   }>({
     available_count: spot.available_count ?? null,
     total_count: spot.total_count ?? null,
     availability_status: spot.availability_status,
+    availability_updated_at: spot.availability_updated_at ?? null,
   });
 
   // Story 8A: Deals state
@@ -139,6 +142,7 @@ export default function ParkingDetailsScreen({
             available_count: details.available_count,
             total_count: details.total_count,
             availability_status: details.availability_status,
+            availability_updated_at: details.availability_updated_at,
           };
           // Only replace what's shown with displayable values; a null or
           // unconfirmed reply keeps the availability from the search result.
@@ -588,7 +592,13 @@ export default function ParkingDetailsScreen({
       : 'Parking location';
 
   const slotsText = freeSlotsLabel(availability);
+  const slotsLevel = availabilityLevel(availability);
   const isFull = slotsText === 'Full';
+  const availabilityMetaText =
+    updatedAgoLabel(availability.availability_updated_at) ??
+    (availability.availability_status === 'live'
+      ? 'Updated recently'
+      : 'Updated earlier today');
 
   return (
     <View style={styles.screen}>
@@ -732,15 +742,19 @@ export default function ParkingDetailsScreen({
             <View style={[styles.pricePanel, styles.availabilityPanel]}>
               <View style={styles.priceText}>
                 <Text style={styles.priceLabel}>Live availability</Text>
-                <Text style={[styles.availabilityValue, isFull && styles.availabilityFull]}>
+                <Text
+                  style={[
+                    styles.availabilityValue,
+                    slotsLevel === 'low' && styles.availabilityLow,
+                    isFull && styles.availabilityFull,
+                  ]}
+                >
                   {isFull
                     ? 'Full right now'
                     : `${availability.available_count} of ${availability.total_count} slots free`}
                 </Text>
                 <Text style={styles.availabilityMeta}>
-                  {availability.availability_status === 'live'
-                    ? 'Updated in the last 30 minutes'
-                    : 'Updated in the last few hours'}
+                  {availabilityMetaText}
                 </Text>
               </View>
 
@@ -748,7 +762,13 @@ export default function ParkingDetailsScreen({
                 <Ionicons
                   name="car-outline"
                   size={20}
-                  color={isFull ? colors.error : colors.primaryDeep}
+                  color={
+                    isFull
+                      ? colors.error
+                      : slotsLevel === 'low'
+                        ? colors.warning
+                        : colors.primaryDeep
+                  }
                 />
               </View>
             </View>
@@ -1019,6 +1039,9 @@ const createStyles = (colors: typeof lightColors) =>
       lineHeight: 26,
       fontWeight: fontWeight.bold,
       letterSpacing: letterSpacing.snug,
+    },
+    availabilityLow: {
+      color: colors.warning,
     },
     availabilityFull: {
       color: colors.error,
