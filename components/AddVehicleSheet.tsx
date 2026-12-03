@@ -27,8 +27,9 @@ import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
 import { addVehicle, type Vehicle } from '../lib/api';
 import { supabase } from '../lib/supabase';
 import {
-  isValidVehicleNumber,
+  checkVehicleNumber,
   normalizeVehicleNumber,
+  vehicleNumberMessage,
 } from '../lib/vehicleNumber';
 
 type Props = {
@@ -73,14 +74,15 @@ export default function AddVehicleSheet({
   const isDuplicate = vehicles.some(
     (vehicle) => vehicle.vehicle_number === normalized
   );
-  const isValid = isValidVehicleNumber(normalized) && !isDuplicate;
+  const plateCheck = checkVehicleNumber(normalized);
+  const isValid = plateCheck.valid && !isDuplicate;
 
   const fieldError =
     serverError ??
     (isDuplicate
       ? 'This vehicle is already saved'
-      : touched && normalized.length > 0 && !isValidVehicleNumber(normalized)
-        ? 'Enter 4–12 letters or numbers'
+      : touched && normalized.length > 0 && !plateCheck.valid
+        ? vehicleNumberMessage(plateCheck.reason)
         : null);
 
   const close = () => {
