@@ -126,11 +126,16 @@ export default function ProfileScreen() {
 
     setProfile((current) => {
       const storedAvatar = userProfile.avatar_url
+      // The shared profile may hold a cache-busted URL right after an
+      // upload, so compare and bust using the base URL only.
+      const storedBase = storedAvatar?.split('?')[0] ?? null
       const avatarUrl = !storedAvatar
         ? null
-        : current?.avatar_url?.split('?')[0] === storedAvatar
+        : current?.avatar_url?.split('?')[0] === storedBase
           ? current.avatar_url
-          : `${storedAvatar}?t=${Date.now()}`
+          : storedAvatar.includes('?')
+            ? storedAvatar
+            : `${storedAvatar}?t=${Date.now()}`
 
       return {
         id: userProfile.id,
@@ -391,8 +396,10 @@ export default function ProfileScreen() {
       })
 
       setProfile((p) => p ? { ...p, avatar_url: displayUrl } : p)
-      // Keep the shared profile in sync so later updates show the new photo.
-      if (userProfile) setUserProfile({ ...userProfile, avatar_url: cleanUrl })
+      // Keep the shared profile in sync so the tab bar shows the new photo.
+      // The storage path never changes, so share the cache-busted URL;
+      // the clean URL is what's saved to the server above.
+      if (userProfile) setUserProfile({ ...userProfile, avatar_url: displayUrl })
     } catch (e) {
       showDialog({
         type: 'error',

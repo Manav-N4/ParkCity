@@ -49,11 +49,23 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 // Widest the floating tab pill gets; fits four labelled tabs comfortably.
 const PILL_MAX_WIDTH = 320;
 
+// Fixed for the life of the app process; used to refresh the profile photo
+// once per launch.
+const APP_LAUNCH = Date.now();
+
 export default function MainTabNavigator() {
   const { colors } = useTheme();
   const { profile } = useAuth();
   const insets = useSafeAreaInsets();
-  const avatarUrl = profile?.avatar_url ?? null;
+  // The photo always lives at the same storage path, so its plain URL never
+  // changes. Bust the cache once per launch; after an in-app upload the
+  // profile already carries a fresh "?t=" URL, which is used as-is.
+  const storedAvatar = profile?.avatar_url ?? null;
+  const avatarUrl = !storedAvatar
+    ? null
+    : storedAvatar.includes('?')
+      ? storedAvatar
+      : `${storedAvatar}?v=${APP_LAUNCH}`;
   const { width: windowWidth } = useWindowDimensions();
 
   // Compact centered pill: never wider than PILL_MAX_WIDTH, and always a
@@ -124,7 +136,9 @@ export default function MainTabNavigator() {
                   { borderColor: focused ? color : 'transparent' },
                 ]}
                 contentFit="cover"
-                cachePolicy="memory-disk"
+                // Memory only: the URL is refreshed each launch, so a disk
+                // copy would never be reused.
+                cachePolicy="memory"
                 accessible={false}
               />
             );
