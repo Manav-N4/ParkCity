@@ -494,6 +494,7 @@ export default function HomeScreen({ navigation }: Props) {
   ) => {
     try {
       setHasSearched(true);
+      setIsScrolled(false);
       setLoading(true);
       setError(null);
       setParkingSpots([]);
@@ -626,6 +627,7 @@ export default function HomeScreen({ navigation }: Props) {
     setError(null);
     setLoading(false);
     setHasSearched(true);
+    setIsScrolled(false);
   };
 
   // Return to the original Home screen without reloading the app.
@@ -635,6 +637,7 @@ export default function HomeScreen({ navigation }: Props) {
     setParkingSpots([]);
     setError(null);
     setHasSearched(false);
+    setIsScrolled(false);
     setSponsored(null);
     setSelectedPlaceName(null);
   };
@@ -1074,6 +1077,10 @@ export default function HomeScreen({ navigation }: Props) {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <ScrollView
+        // Home and search results share this ScrollView. Remount it when
+        // switching between them so the pinned search bar never keeps a
+        // stale scroll offset (it used to float mid-page until touched).
+        key={showResults ? 'results' : 'home'}
         style={styles.scrollView}
         contentContainerStyle={[
           styles.content,
