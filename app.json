@@ -4,6 +4,12 @@
     "slug": "parkcity",
     "scheme": "parkcity",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/32a2bff1-b10b-49eb-989a-5a42c34f776c"
+    },
     "orientation": "portrait",
     "icon": "./assets/app-icon.png",
     "userInterfaceStyle": "light",
