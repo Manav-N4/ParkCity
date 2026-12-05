@@ -6,7 +6,6 @@ const supabase = require('../supabase')
 const { isDemoMode, demoPrice, demoAvailability, demoTier, clamp } = require('./demoMode')
 
 const SOURCE_PRECEDENCE = ['field_verified', 'owner_verified', 'crowd_verified', 'google_raw']
-const VERIFIED_TIERS = new Set(['field_verified', 'owner_verified'])
 
 // Same thresholds as get_parking_spot_detail (migration 017).
 const LIVE_MS = 30 * 60 * 1000
@@ -15,11 +14,26 @@ const STALE_MS = 4 * 60 * 60 * 1000
 // Sponsored spots must be this close to the searched destination.
 const SPONSORED_RADIUS_M = 2000
 
-// Ranking adjustments, in metres of distance. Distance stays primary:
-// the largest possible upward boost is 275 m (free slots + verified).
+// Approved owner-listed spots this close to the searched point are added to
+// results. Same radius as the Google Nearby Search we run.
+const LISTED_RADIUS_M = 2000
+
+// Ranking adjustments, in metres of distance. Distance stays primary, but a
+// verified spot wins unless it is much farther away: field-verified 400 m,
+// owner-verified 250 m. Only real verification counts, never demo tiers.
+// Largest possible upward boost: 600 m (free slots + field-verified).
 const BOOST_FREE_SLOTS_M = -200
 const PENALTY_FULL_M = 500
-const BOOST_VERIFIED_M = -75
+const BOOST_FIELD_VERIFIED_M = -400
+const BOOST_OWNER_VERIFIED_M = -250
+const VERIFIED_BOOST = {
+  field_verified: BOOST_FIELD_VERIFIED_M,
+  owner_verified: BOOST_OWNER_VERIFIED_M,
+}
+
+// Hidden (not sent to the app) record of the tier that came from real
+// attribute rows, so ranking ignores demo-mode tiers.
+const REAL_TIER = Symbol('realTier')
 
 const MAX_OFFERS = 2
 
@@ -181,6 +195,7 @@ function enrichSpot(spot, ctx, now = Date.now()) {
     tier = demoTier(key) ?? tier
   }
   if (tier) enriched.verification_tier = tier
+  enriched[REAL_TIER] = realTier
 
   // Availability: real row, else demo (which subtracts real active sessions).
   const row = id ? ctx.availability.get(id) : null
@@ -205,7 +220,8 @@ function rankScore(spot) {
   if (known && isNum(spot.available_count)) {
     score += spot.available_count > 0 ? BOOST_FREE_SLOTS_M : PENALTY_FULL_M
   }
-  if (VERIFIED_TIERS.has(spot.verification_tier)) score += BOOST_VERIFIED_M
+  const tier = REAL_TIER in spot ? spot[REAL_TIER] : spot.verification_tier
+  score += VERIFIED_BOOST[tier] || 0
   return score
 }
 
@@ -244,10 +260,69 @@ async function findSponsored(lat, lng, now = new Date()) {
   return best
 }
 
-// Full search post-processing: enrich, rank, and separate the sponsored spot.
+// Approved owner-listed spots near the searched point. Search results come
+// from Google, so spots created in the app (no google_place_id) would never
+// appear otherwise. Read live on every search, never cached, so an approval
+// shows up immediately. Pending and rejected listings are never included.
+async function fetchListedSpots(lat, lng) {
+  if (!isNum(lat) || !isNum(lng)) return []
+
+  const { data: nearby, error: nearbyError } = await supabase.rpc('nearby_parking_spots', {
+    user_lng: lng,
+    user_lat: lat,
+    radius_meters: LISTED_RADIUS_M,
+  })
+  if (nearbyError) throw nearbyError
+  const nearbyIds = [...new Set((nearby || []).map((r) => r.id).filter(Boolean))]
+  if (nearbyIds.length === 0) return []
+
+  const { data: approved, error: approvedError } = await supabase
+    .from('owner_pending')
+    .select('spot_id')
+    .in('spot_id', nearbyIds)
+    .eq('status', 'approved')
+  if (approvedError) throw approvedError
+  const approvedIds = [...new Set((approved || []).map((r) => r.spot_id).filter(Boolean))]
+  if (approvedIds.length === 0) return []
+
+  const { data: spots, error: spotsError } = await supabase
+    .rpc('get_parking_spots_by_ids', { spot_uuids: approvedIds })
+  if (spotsError) throw spotsError
+
+  return (spots || [])
+    .filter((s) => isNum(s.lat) && isNum(s.lng))
+    .map((s) => ({
+      id: s.id,
+      google_place_id: s.google_place_id ?? null,
+      name: s.name,
+      address: s.address ?? null,
+      lat: s.lat,
+      lng: s.lng,
+      source: s.source,
+      price_per_hour: s.price_per_hour ?? null,
+    }))
+}
+
+// Adds listed spots that are not already in the Google results.
+function mergeListedSpots(spots, listed) {
+  const ids = new Set(spots.map((s) => s.id).filter(Boolean))
+  const placeIds = new Set(spots.map((s) => s.google_place_id).filter(Boolean))
+  const extra = listed.filter((s) => !ids.has(s.id) && !(s.google_place_id && placeIds.has(s.google_place_id)))
+  return [...spots, ...extra]
+}
+
+// Full search post-processing: add listed spots, enrich, rank, and separate
+// the sponsored spot.
 async function buildSearchResults(lat, lng, spots) {
-  const sponsoredBase = await findSponsored(lat, lng)
-  const list = (spots || []).map((spot) => {
+  const [sponsoredBase, listed] = await Promise.all([
+    findSponsored(lat, lng),
+    // A failure here must not break search: log it and show Google results only.
+    fetchListedSpots(lat, lng).catch((error) => {
+      console.error('listed spots error:', error)
+      return []
+    }),
+  ])
+  const list = mergeListedSpots(spots || [], listed).map((spot) => {
     const hasCoords = isNum(spot.lat) && isNum(spot.lng) && isNum(lat) && isNum(lng)
     return hasCoords
       ? { ...spot, distance_m: Math.round(haversineMeters(lat, lng, spot.lat, spot.lng)) }
@@ -287,8 +362,17 @@ module.exports = {
   rankSpots,
   rankScore,
   findSponsored,
+  fetchListedSpots,
+  mergeListedSpots,
   buildSearchResults,
   resolveCheckoutPrice,
   countActiveSessions,
-  constants: { SPONSORED_RADIUS_M, BOOST_FREE_SLOTS_M, PENALTY_FULL_M, BOOST_VERIFIED_M },
+  constants: {
+    SPONSORED_RADIUS_M,
+    LISTED_RADIUS_M,
+    BOOST_FREE_SLOTS_M,
+    PENALTY_FULL_M,
+    BOOST_FIELD_VERIFIED_M,
+    BOOST_OWNER_VERIFIED_M,
+  },
 }

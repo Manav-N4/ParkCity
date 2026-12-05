@@ -71,7 +71,7 @@ function resetDb() {
   for (const k of Object.keys(db)) delete db[k]
   Object.assign(db, {
     parking_spot_attributes: [], live_availability: [], parking_sessions: [],
-    deals: [], sponsored_spots: [], parking_spots: [],
+    deals: [], sponsored_spots: [], parking_spots: [], owner_pending: [],
   })
   for (const k of Object.keys(rpcHandlers)) delete rpcHandlers[k]
   rpcCalls.length = 0
@@ -200,23 +200,50 @@ test('offers: only active deals, at most 2, display data only', async () => {
 })
 
 // ---------------------------------------------------------------- ranking
-test('ranking: distance stays primary; availability outweighs verification', () => {
+test('ranking: distance stays primary; verified spots win unless much farther away', () => {
   const live = { availability_status: 'live' }
   const rank = (spots) => enrich.rankSpots(spots).map((s) => s.id)
 
-  // Verified alone can't beat a spot more than 75 m closer.
+  // Field-verified beats an unverified spot up to 400 m closer...
   assert.deepEqual(rank([
-    { id: 'near', distance_m: 300 },
-    { id: 'verified', distance_m: 380, verification_tier: 'field_verified' },
-  ]), ['near', 'verified'])
+    { id: 'near', distance_m: 100 },
+    { id: 'field', distance_m: 450, verification_tier: 'field_verified' },
+  ]), ['field', 'near'])
+  // ...but not one more than 400 m closer.
+  assert.deepEqual(rank([
+    { id: 'near', distance_m: 100 },
+    { id: 'field', distance_m: 550, verification_tier: 'field_verified' },
+  ]), ['near', 'field'])
 
-  // Free + verified (largest boost, 275 m) can't beat a spot more than 275 m closer.
+  // Owner-verified gets a smaller boost (250 m).
   assert.deepEqual(rank([
-    { id: 'near', distance_m: 300 },
-    { id: 'boosted', distance_m: 576, verification_tier: 'owner_verified', available_count: 5, ...live },
+    { id: 'near', distance_m: 100 },
+    { id: 'owner', distance_m: 300, verification_tier: 'owner_verified' },
+  ]), ['owner', 'near'])
+  assert.deepEqual(rank([
+    { id: 'near', distance_m: 100 },
+    { id: 'owner', distance_m: 400, verification_tier: 'owner_verified' },
+  ]), ['near', 'owner'])
+
+  // Field-verified ranks above owner-verified at the same distance.
+  assert.deepEqual(rank([
+    { id: 'owner', distance_m: 300, verification_tier: 'owner_verified' },
+    { id: 'field', distance_m: 300, verification_tier: 'field_verified' },
+  ]), ['field', 'owner'])
+
+  // Crowd-verified and Google data get no boost.
+  assert.deepEqual(rank([
+    { id: 'near', distance_m: 100 },
+    { id: 'crowd', distance_m: 150, verification_tier: 'crowd_verified' },
+  ]), ['near', 'crowd'])
+
+  // Free + field-verified (largest boost, 600 m) can't beat a spot more than 600 m closer.
+  assert.deepEqual(rank([
+    { id: 'near', distance_m: 100 },
+    { id: 'boosted', distance_m: 701, verification_tier: 'field_verified', available_count: 5, ...live },
   ]), ['near', 'boosted'])
 
-  // Free slots beat verification at similar distance.
+  // A known-full spot still drops below a free one, verified or not.
   assert.deepEqual(rank([
     { id: 'verified-full', distance_m: 400, verification_tier: 'field_verified', available_count: 0, ...live },
     { id: 'free', distance_m: 420, available_count: 9, ...live },
@@ -230,6 +257,105 @@ test('ranking: distance stays primary; availability outweighs verification', () 
 
   // Ties keep the original order.
   assert.deepEqual(rank([{ id: 'x', distance_m: 100 }, { id: 'y', distance_m: 100 }]), ['x', 'y'])
+})
+
+test('ranking: demo-mode tiers get no verification boost; real tiers do', async () => {
+  process.env.DEMO_MODE = 'true'
+  // Find a spot id that demo mode marks as verified.
+  let demoVerified = null
+  for (let i = 0; i < 500 && !demoVerified; i++) {
+    const t = demo.demoTier(`demo-${i}`)
+    if (t === 'field_verified' || t === 'owner_verified') demoVerified = `demo-${i}`
+  }
+  assert.ok(demoVerified, 'demo mode produces some verified tiers')
+  db.parking_spot_attributes.push(
+    { spot_id: 'real', field_name: 'price_per_hour', value: '50', source: 'field_verified', suppressed: false },
+  )
+  const { spots } = await enrich.buildSearchResults(DEST.lat, DEST.lng, [
+    spot('near', 100),
+    spot(demoVerified, 300),
+    spot('real', 450),
+  ])
+  const byId = Object.fromEntries(spots.map((s) => [s.id, s]))
+  assert.match(byId[demoVerified].verification_tier, /verified/, 'demo tier still shown on the card')
+  const order = spots.map((s) => s.id)
+  assert.ok(order.indexOf('real') < order.indexOf('near'), 'real field-verified spot is boosted')
+  // The demo-verified spot keeps its distance order relative to near (no boost),
+  // unless availability moved it; compare with availability removed.
+  const plain = spots.map((s) => ({ ...s, availability_status: 'unconfirmed' }))
+  const plainOrder = enrich.rankSpots(plain).map((s) => s.id)
+  assert.ok(plainOrder.indexOf('near') < plainOrder.indexOf(demoVerified), 'demo tier gives no boost')
+  // The hidden tier marker is never sent to the app.
+  assert.ok(!('realTier' in JSON.parse(JSON.stringify(byId.real))))
+})
+
+// ----------------------------------------------------------- listed spots
+function serveNearby(ids) {
+  rpcHandlers.nearby_parking_spots = () => ({ data: ids.map((id) => ({ id })), error: null })
+}
+function addListed(id, meters, status, extra = {}) {
+  db.parking_spots.push({ ...spot(id, meters), google_place_id: null, source: 'owner_pending', price_per_hour: null, ...extra })
+  db.owner_pending.push({ spot_id: id, status })
+}
+
+test('listed spots: only approved ones within range are added, without duplicates', async () => {
+  db.owner_pending = []
+  serveSpotsByIds()
+  addListed('approved', 300, 'approved')
+  addListed('pending', 200, 'pending')
+  addListed('rejected', 250, 'rejected')
+  // A claimed Google spot that is already in the Google results.
+  db.parking_spots.push(spot('claimed', 400))
+  db.owner_pending.push({ spot_id: 'claimed', status: 'approved' })
+  serveNearby(['approved', 'pending', 'rejected', 'claimed'])
+
+  const listed = await enrich.fetchListedSpots(DEST.lat, DEST.lng)
+  assert.deepEqual(listed.map((s) => s.id).sort(), ['approved', 'claimed'])
+  const call = rpcCalls.find((c) => c.name === 'nearby_parking_spots')
+  assert.deepEqual(call.params, { user_lng: DEST.lng, user_lat: DEST.lat, radius_meters: 2000 })
+
+  const { spots } = await enrich.buildSearchResults(DEST.lat, DEST.lng, [spot('g1', 100), spot('claimed', 400)])
+  assert.deepEqual(spots.map((s) => s.id).sort(), ['approved', 'claimed', 'g1'])
+  assert.equal(spots.filter((s) => s.id === 'claimed').length, 1, 'no duplicate of a spot already in results')
+  const approved = spots.find((s) => s.id === 'approved')
+  assert.equal(typeof approved.distance_m, 'number')
+})
+
+test('listed spots: none nearby, or bad coordinates, adds nothing', async () => {
+  db.owner_pending = []
+  serveNearby([])
+  assert.deepEqual(await enrich.fetchListedSpots(DEST.lat, DEST.lng), [])
+  assert.deepEqual(await enrich.fetchListedSpots(undefined, DEST.lng), [])
+  assert.ok(!rpcCalls.some((c) => c.name === 'get_parking_spots_by_ids'))
+})
+
+test('listed spots: an approved field-verified listing shows with its verified data and ranks up', async () => {
+  db.owner_pending = []
+  serveSpotsByIds()
+  addListed('lot', 450, 'approved')
+  serveNearby(['lot'])
+  db.parking_spot_attributes.push(
+    { spot_id: 'lot', field_name: 'price_per_hour', value: '50', source: 'field_verified', suppressed: false },
+    { spot_id: 'lot', field_name: 'price_per_hour', value: '50', source: 'owner_created', suppressed: false },
+  )
+  const { spots } = await enrich.buildSearchResults(DEST.lat, DEST.lng, [spot('g1', 100)])
+  assert.deepEqual(spots.map((s) => s.id), ['lot', 'g1'])
+  assert.equal(spots[0].verification_tier, 'field_verified')
+  assert.equal(spots[0].price_per_hour, 50)
+})
+
+test('listed spots: a lookup failure never breaks search', async () => {
+  rpcHandlers.nearby_parking_spots = () => ({ data: null, error: { message: 'rpc down' } })
+  const errors = []
+  const realError = console.error
+  console.error = (...a) => errors.push(a.join(' '))
+  try {
+    const { spots } = await enrich.buildSearchResults(DEST.lat, DEST.lng, [spot('g1', 100)])
+    assert.deepEqual(spots.map((s) => s.id), ['g1'])
+  } finally {
+    console.error = realError
+  }
+  assert.ok(errors.some((e) => e.includes('listed spots error')))
 })
 
 // -------------------------------------------------------------- sponsored
@@ -307,6 +433,29 @@ test('POST /search (cached area): enriched, ranked, location-aware sponsored', a
     assert.ok(Array.isArray(s.offers))
     assert.equal(typeof s.distance_m, 'number')
   }
+})
+
+test('POST /search (cached area): an approved listing appears and is not written to the cache', async () => {
+  db.owner_pending = []
+  serveSpotsByIds()
+  addListed('mine', 600, 'approved')
+  addListed('waiting', 300, 'pending')
+  serveNearby(['mine', 'waiting'])
+  const cached = [spot('near', 150)]
+  db.cached_parking_spots = [{
+    geohash: require('geohash-kit').encode(DEST.lat, DEST.lng, 6),
+    last_fetched_at: iso(-1000),
+    cached_spots: cached,
+  }]
+  const router = require('../routes/search')
+  const body = await withApp(router, '/search', async (base) => {
+    const res = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(DEST) })
+    assert.equal(res.status, 200)
+    return res.json()
+  })
+  assert.deepEqual(body.spots.map((s) => s.id).sort(), ['mine', 'near'])
+  assert.equal(db.cached_parking_spots[0].cached_spots.length, 1, 'cache still holds only the Google result')
+  assert.ok(body.spots.find((s) => s.id === 'mine').photo_lookup_url !== undefined)
 })
 
 test('POST /search falls back to plain results if enrichment fails', async () => {
