@@ -15,7 +15,10 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.aadee3207.parkcity"
+      "bundleIdentifier": "com.aadee3207.parkcity",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -42,6 +45,12 @@
       "expo-sqlite",
       "expo-image",
       "expo-notifications",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "ParkCity uses your location to find parking near you and to confirm you are at the spot when you check in."
+        }
+      ],
       [
         "expo-image-picker",
         {
