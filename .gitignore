@@ -46,5 +46,6 @@ yarn-error.*
 supabase/.temp
 
 design_reference/
-design-reference/listed-spots-ranking.patch
+design-reference/
+listed-spots-ranking.patch
 ADMIN_DASHBOARD_PLAN.md
