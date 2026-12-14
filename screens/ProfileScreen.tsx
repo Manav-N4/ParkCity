@@ -482,7 +482,31 @@ export default function ProfileScreen() {
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
-      <Text style={styles.screenTitle}>Profile</Text>
+      <View style={styles.titleRow}>
+        <Text style={styles.screenTitle}>Profile</Text>
+
+        {/* ParkCity Pass: scan someone's code, or show my ticket */}
+        <View style={styles.titleActions}>
+          <Pressable
+            onPress={() => navigation.navigate('ScanQR')}
+            style={({ pressed }) => [styles.titleIcon, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Scan a ParkCity QR code"
+            hitSlop={6}
+          >
+            <Ionicons name="scan-outline" size={20} color={colors.text} />
+          </Pressable>
+          <Pressable
+            onPress={() => navigation.navigate('ProfileTicket')}
+            style={({ pressed }) => [styles.titleIcon, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="My ParkCity ticket"
+            hitSlop={6}
+          >
+            <Ionicons name="qr-code-outline" size={20} color={colors.text} />
+          </Pressable>
+        </View>
+      </View>
 
       {/* Avatar + Name */}
       <View style={styles.headerCard}>
@@ -880,13 +904,36 @@ const createStyles = (colors: typeof lightColors) =>
     pressed: {
       opacity: 0.75,
     },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.md,
+    },
+
+    titleActions: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+    },
+
+    titleIcon: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      ...shadow.sm,
+    },
+
     screenTitle: {
       color: colors.text,
       fontSize: typography.title,
       lineHeight: typography.titleLineHeight,
       fontWeight: fontWeight.bold,
       letterSpacing: letterSpacing.tight,
-      marginBottom: spacing.md,
     },
 
     // Header card
