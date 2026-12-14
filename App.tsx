@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   StyleSheet,
   View,
 } from 'react-native';
@@ -30,6 +31,9 @@ import SetReminderScreen from './screens/SetReminderScreen';
 import SatisfactionScreen from './screens/SatisfactionScreen';
 import AdminPaymentScreen from './screens/AdminPaymentScreen';
 import NotificationsScreen from './screens/NotificationsScreen';
+import ProfileTicketScreen from './screens/ProfileTicketScreen';
+import ScanQRScreen from './screens/ScanQRScreen';
+import PublicProfileScreen from './screens/PublicProfileScreen';
 import SettingsScreen from './screens/SettingsScreen';
 import LegalScreen from './screens/LegalScreen';
 import CreateListingScreen from './screens/CreateListingScreen';
@@ -48,6 +52,7 @@ import { colors } from './constants/tokens';
 import type { ParkingSpot } from './types/parking';
 import type { ParkingHistoryItem } from './lib/api';
 import { addNotification } from './lib/notificationsStore';
+import { parseProfileQrValue } from './lib/profileQr';
 
 export type RootStackParamList = {
   Welcome: undefined;
@@ -89,6 +94,9 @@ export type RootStackParamList = {
   Consent: undefined;
   OnboardingForm: undefined;
   Notifications: undefined;
+  ProfileTicket: undefined;
+  ScanQR: undefined;
+  PublicProfile: { publicId: string };
 };
 
 type PostLoginDestination = NonNullable<
@@ -299,6 +307,52 @@ function AppNavigator() {
       cancelled = true;
     };
   }, [session, consentGiven, onboardingDone, navigationReady]);
+
+  // Profile QR deep links: parkcity://profile/<public_id>.
+  // Only that exact form is handled; every other URL (including the Google
+  // OAuth callback, which openAuthSessionAsync consumes) is ignored. The link
+  // is held until the user is signed in, has consented and has finished
+  // onboarding, like the pending notification above.
+  const [pendingProfileId, setPendingProfileId] = useState<string | null>(
+    null,
+  );
+
+  useEffect(() => {
+    const handleUrl = (url: string | null) => {
+      const publicId = parseProfileQrValue(url);
+      if (publicId) setPendingProfileId(publicId);
+    };
+
+    Linking.getInitialURL()
+      .then(handleUrl)
+      .catch((error) => {
+        console.error('Could not read the initial link:', error);
+      });
+
+    const subscription = Linking.addEventListener('url', ({ url }) =>
+      handleUrl(url),
+    );
+
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      !pendingProfileId ||
+      !session ||
+      !consentGiven ||
+      !onboardingDone ||
+      !navigationReady ||
+      !navigationRef.isReady()
+    ) {
+      return;
+    }
+
+    navigationRef.navigate('PublicProfile', { publicId: pendingProfileId });
+    setPendingProfileId(null);
+  }, [pendingProfileId, session, consentGiven, onboardingDone, navigationReady]);
 
   // Save every incoming notification to the on-device inbox.
   useEffect(() => {
@@ -526,6 +580,21 @@ function AppNavigator() {
               <Stack.Screen
                 name="Notifications"
                 component={NotificationsScreen}
+              />
+
+              <Stack.Screen
+                name="ProfileTicket"
+                component={ProfileTicketScreen}
+              />
+
+              <Stack.Screen
+                name="ScanQR"
+                component={ScanQRScreen}
+              />
+
+              <Stack.Screen
+                name="PublicProfile"
+                component={PublicProfileScreen}
               />
 
               <Stack.Screen

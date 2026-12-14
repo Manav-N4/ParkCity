@@ -55,8 +55,24 @@
         "expo-image-picker",
         {
           "photosPermission": "ParkCity uses a photo only when you choose one for a parking listing.",
-          "cameraPermission": "ParkCity needs camera access to photograph the parking spot.",
+          "cameraPermission": "ParkCity uses your camera to photograph parking spots and to scan ParkCity QR codes.",
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "ParkCity uses your camera to photograph parking spots and to scan ParkCity QR codes.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "ParkCity uses a photo only when you choose one for a parking listing.",
+          "savePhotosPermission": "ParkCity saves your ParkCity ticket to your photos when you choose Save.",
+          "granularPermissions": ["photo"]
         }
       ],
       "expo-web-browser",
