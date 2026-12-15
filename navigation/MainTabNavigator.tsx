@@ -47,7 +47,7 @@ const TAB_ICONS: Record<
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
 // Widest the floating tab pill gets; fits four labelled tabs comfortably.
-const PILL_MAX_WIDTH = 320;
+const PILL_MAX_WIDTH = size.tabPillMaxWidth;
 
 // Fixed for the life of the app process; used to refresh the profile photo
 // once per launch.

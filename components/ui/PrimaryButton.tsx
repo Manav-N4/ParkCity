@@ -107,5 +107,7 @@ const styles = StyleSheet.create({
     fontSize: typography.body,
     fontWeight: fontWeight.semibold,
     letterSpacing: letterSpacing.wide,
+    // Keeps labels centred even if a long one wraps.
+    textAlign: 'center',
   },
 });
