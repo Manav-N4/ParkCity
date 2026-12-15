@@ -188,6 +188,8 @@ export const size = {
   iconMedium: 20,
   iconLarge: 24,
   tabBarHeight: 58,
+  // Widest the floating tab pill (and the pills docked above it) gets.
+  tabPillMaxWidth: 320,
 };
 
 export const shadow = {
