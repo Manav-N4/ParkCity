@@ -1,3 +1,8 @@
+import type {
+  AvailabilityStatus,
+  SpotOffer,
+  VerificationTier,
+} from '../types/parking';
 
 export const API_BASE_URL = 'https://pa-9ec9258854bb4f55903fdc7c9c8ff109.ecs.ap-south-1.on.aws';
 
@@ -17,6 +22,14 @@ export type SavedSpot = {
   lat: number;
   lng: number;
   photo_lookup_url?: string | null;
+  // Filled in by the server, same as search results (real data first,
+  // demo fallbacks in demo mode). Absent on older servers.
+  verification_tier?: VerificationTier;
+  available_count?: number | null;
+  total_count?: number | null;
+  availability_status?: AvailabilityStatus;
+  availability_updated_at?: string | null;
+  offers?: SpotOffer[];
 };
 
 export type SavedSpotAction = 'save' | 'unsave';
