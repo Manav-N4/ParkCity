@@ -91,6 +91,9 @@ app.use('/account', requireAuth, accountRouter)
 const userRouter = require('./routes/user')
 app.use('/user', requireAuth, userRouter)
 
+const publicProfileRouter = require('./routes/public-profile')
+app.use('/public-profile', requireAuth, publicProfileRouter)
+
 const spotPhotoRouter = require('./routes/spot-photo')
 app.use('/spot-photo', requireAuth, spotPhotoRouter)
 

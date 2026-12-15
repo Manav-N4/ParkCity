@@ -2,6 +2,17 @@ const express = require('express')
 const router = express.Router()
 const supabase = require('../supabase')
 const { withPhotoLookup } = require('../lib/spotPhotos')
+const spotEnrichment = require('../lib/spotEnrichment')
+
+// Keeps a spot's real live_availability count in step with sessions
+// (migration 034). Check-in reserves a slot only if one is free; check-out
+// releases it only if this session reserved one, and only once. Spots
+// without an availability row are left alone. A failure here must never
+// fail the check-in or check-out itself; at worst the count isn't adjusted.
+async function syncSlot(fn, sessionId) {
+  const { error } = await supabase.rpc(fn, { p_session_id: sessionId })
+  if (error) console.error('availability sync error:', error)
+}
 
 const GEOFENCE_RADIUS_METERS = 500
 
@@ -68,6 +79,8 @@ router.post('/checkin', async (req, res) => {
       throw new Error('Something went wrong')
     }
 
+    await syncSlot('reserve_session_slot', session.id)
+
     return res.json({ success: true, session_id: session.id, checked_in_at: session.checked_in_at })
   } catch (error) {
     console.error('checkin error:', error)
@@ -106,12 +119,26 @@ router.post('/checkout', async (req, res) => {
     const checkedInAt = new Date(session.checked_in_at)
     const duration_minutes = Math.round((checkedOutAt - checkedInAt) / 60000)
 
-    const pricePerHour = session.parking_spots?.price_per_hour ?? null
-    const estimated_cost = pricePerHour
-      ? parseFloat(((duration_minutes / 60) * pricePerHour).toFixed(2))
-      : null
+    // Same price the app shows: column, then attributes, then demo mode.
+    // A failed lookup must never block closing the session: fall back to
+    // the spot's own price, or no cost.
+    const columnPrice = session.parking_spots?.price_per_hour ?? null
+    let pricePerHour
+    try {
+      pricePerHour = await spotEnrichment.resolveCheckoutPrice(session.spot_id, columnPrice)
+    } catch (priceError) {
+      console.error('checkout price lookup error:', priceError)
+      pricePerHour = columnPrice != null ? Number(columnPrice) : null
+    }
+    // A legitimate free spot (₹0/hr) costs ₹0, not "unknown".
+    const estimated_cost =
+      pricePerHour != null && Number.isFinite(pricePerHour)
+        ? parseFloat(((duration_minutes / 60) * pricePerHour).toFixed(2))
+        : null
 
-    const { error: updateError } = await supabase
+    // Only an open session can be closed, so a repeated or concurrent
+    // checkout can't free a slot twice.
+    const { data: closed, error: updateError } = await supabase
       .from('parking_sessions')
       .update({
         checked_out_at: checkedOutAt.toISOString(),
@@ -119,11 +146,19 @@ router.post('/checkout', async (req, res) => {
         estimated_cost,
       })
       .eq('id', session_id)
+      .is('checked_out_at', null)
+      .select('id')
 
     if (updateError) {
       console.error('db error:', updateError)
       throw new Error('Something went wrong')
     }
+
+    if (!closed || closed.length === 0) {
+      return res.status(409).json({ error: 'This session has already ended' })
+    }
+
+    await syncSlot('release_session_slot', session_id)
 
     return res.json({ success: true, duration_minutes, estimated_cost })
   } catch (error) {

@@ -34,8 +34,9 @@ import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll';
 import { completeOnboarding } from '../lib/api';
 import { supabase } from '../lib/supabase';
 import {
-  isValidVehicleNumber,
+  checkVehicleNumber,
   normalizeVehicleNumber,
+  vehicleNumberMessage,
 } from '../lib/vehicleNumber';
 
 // Limits mirror the server (backend/routes/user.js).
@@ -176,11 +177,12 @@ export default function OnboardingFormScreen() {
         };
       }
 
-      if (!isValidVehicleNumber(normalized)) {
+      const plateCheck = checkVehicleNumber(normalized);
+      if (!plateCheck.valid) {
         return {
           normalized,
           valid: false,
-          error: showError ? 'Enter 4–12 letters or numbers' : null,
+          error: showError ? vehicleNumberMessage(plateCheck.reason) : null,
         };
       }
 

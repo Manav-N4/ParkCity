@@ -4,12 +4,21 @@
     "slug": "parkcity",
     "scheme": "parkcity",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/32a2bff1-b10b-49eb-989a-5a42c34f776c"
+    },
     "orientation": "portrait",
     "icon": "./assets/app-icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.aadee3207.parkcity"
+      "bundleIdentifier": "com.aadee3207.parkcity",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -37,11 +46,33 @@
       "expo-image",
       "expo-notifications",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "ParkCity uses your location to find parking near you and to confirm you are at the spot when you check in."
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": "ParkCity uses a photo only when you choose one for a parking listing.",
-          "cameraPermission": "ParkCity needs camera access to photograph the parking spot.",
+          "cameraPermission": "ParkCity uses your camera to photograph parking spots and to scan ParkCity QR codes.",
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "ParkCity uses your camera to photograph parking spots and to scan ParkCity QR codes.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "ParkCity uses a photo only when you choose one for a parking listing.",
+          "savePhotosPermission": "ParkCity saves your ParkCity ticket to your photos when you choose Save.",
+          "granularPermissions": ["photo"]
         }
       ],
       "expo-web-browser",

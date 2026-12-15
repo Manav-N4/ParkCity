@@ -1,5 +1,5 @@
 
-export const API_BASE_URL = 'https://parkcity.onrender.com';
+export const API_BASE_URL = 'https://pa-9ec9258854bb4f55903fdc7c9c8ff109.ecs.ap-south-1.on.aws';
 
 export type PlaceDetails = {
   lat: number;
@@ -958,4 +958,77 @@ export async function getSpotPhoto(
   } catch {
     return null;
   }
+}
+
+// ------------------------------------------
+// PUBLIC PROFILE (profile QR code)
+// ------------------------------------------
+
+// Only public fields: never email, phone, address, vehicles or the user id.
+export type PublicProfile = {
+  public_id: string;
+  name: string | null;
+  avatar_url: string | null;
+  member_since: string;
+};
+
+// Carries the HTTP status so screens can tell "not found" from other failures.
+export class PublicProfileError extends Error {
+  status: number;
+  code: string | null;
+
+  constructor(message: string, status: number, code: string | null) {
+    super(message);
+    this.name = 'PublicProfileError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function fetchPublicProfile(
+  accessToken: string,
+  path: string,
+  fallback: string
+): Promise<PublicProfile> {
+  const response = await fetch(`${API_BASE_URL}/public-profile/${path}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    let message = fallback;
+    let code: string | null = null;
+    try {
+      const body = text ? JSON.parse(text) : {};
+      message = body.error || message;
+      code = typeof body.code === 'string' ? body.code : null;
+    } catch {
+      // Not JSON (e.g. a proxy error page); keep the fallback message.
+    }
+    throw new PublicProfileError(message, response.status, code);
+  }
+
+  return response.json();
+}
+
+// The signed-in user's own public identity, for their QR ticket.
+export function getMyPublicProfile(
+  accessToken: string
+): Promise<PublicProfile> {
+  return fetchPublicProfile(accessToken, 'me', "Couldn't load your ticket.");
+}
+
+// The member behind a scanned QR code. publicId must already be validated.
+export function getPublicProfile(
+  accessToken: string,
+  publicId: string
+): Promise<PublicProfile> {
+  return fetchPublicProfile(
+    accessToken,
+    encodeURIComponent(publicId),
+    "Couldn't load this profile."
+  );
 }

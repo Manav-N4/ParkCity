@@ -17,6 +17,7 @@ import * as ImagePicker from 'expo-image-picker'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import type { RootStackParamList } from '../App'
 import { useTheme } from '../contexts/ThemeContext'
@@ -86,6 +87,7 @@ export default function ProfileScreen() {
   const { colors } = useTheme()
   const styles = useMemo(() => createStyles(colors), [colors])
   const insets = useSafeAreaInsets()
+  const tabBarHeight = useBottomTabBarHeight()
   const keyboard = useKeyboardAwareScroll()
   const { showDialog } = useDialog()
   const navigation = useNavigation<Nav>()
@@ -124,11 +126,16 @@ export default function ProfileScreen() {
 
     setProfile((current) => {
       const storedAvatar = userProfile.avatar_url
+      // The shared profile may hold a cache-busted URL right after an
+      // upload, so compare and bust using the base URL only.
+      const storedBase = storedAvatar?.split('?')[0] ?? null
       const avatarUrl = !storedAvatar
         ? null
-        : current?.avatar_url?.split('?')[0] === storedAvatar
+        : current?.avatar_url?.split('?')[0] === storedBase
           ? current.avatar_url
-          : `${storedAvatar}?t=${Date.now()}`
+          : storedAvatar.includes('?')
+            ? storedAvatar
+            : `${storedAvatar}?t=${Date.now()}`
 
       return {
         id: userProfile.id,
@@ -389,8 +396,10 @@ export default function ProfileScreen() {
       })
 
       setProfile((p) => p ? { ...p, avatar_url: displayUrl } : p)
-      // Keep the shared profile in sync so later updates show the new photo.
-      if (userProfile) setUserProfile({ ...userProfile, avatar_url: cleanUrl })
+      // Keep the shared profile in sync so the tab bar shows the new photo.
+      // The storage path never changes, so share the cache-busted URL;
+      // the clean URL is what's saved to the server above.
+      if (userProfile) setUserProfile({ ...userProfile, avatar_url: displayUrl })
     } catch (e) {
       showDialog({
         type: 'error',
@@ -467,13 +476,37 @@ export default function ProfileScreen() {
         styles.container,
         {
           paddingTop: insets.top + spacing.md,
-          paddingBottom: spacing.xl + keyboard.keyboardHeight,
+          paddingBottom: spacing.xl + keyboard.keyboardHeight + tabBarHeight,
         },
       ]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
-      <Text style={styles.screenTitle}>Profile</Text>
+      <View style={styles.titleRow}>
+        <Text style={styles.screenTitle}>Profile</Text>
+
+        {/* ParkCity Pass: scan someone's code, or show my ticket */}
+        <View style={styles.titleActions}>
+          <Pressable
+            onPress={() => navigation.navigate('ScanQR')}
+            style={({ pressed }) => [styles.titleIcon, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Scan a ParkCity QR code"
+            hitSlop={6}
+          >
+            <Ionicons name="scan-outline" size={20} color={colors.text} />
+          </Pressable>
+          <Pressable
+            onPress={() => navigation.navigate('ProfileTicket')}
+            style={({ pressed }) => [styles.titleIcon, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="My ParkCity ticket"
+            hitSlop={6}
+          >
+            <Ionicons name="qr-code-outline" size={20} color={colors.text} />
+          </Pressable>
+        </View>
+      </View>
 
       {/* Avatar + Name */}
       <View style={styles.headerCard}>
@@ -871,13 +904,36 @@ const createStyles = (colors: typeof lightColors) =>
     pressed: {
       opacity: 0.75,
     },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.md,
+    },
+
+    titleActions: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+    },
+
+    titleIcon: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      ...shadow.sm,
+    },
+
     screenTitle: {
       color: colors.text,
       fontSize: typography.title,
       lineHeight: typography.titleLineHeight,
       fontWeight: fontWeight.bold,
       letterSpacing: letterSpacing.tight,
-      marginBottom: spacing.md,
     },
 
     // Header card

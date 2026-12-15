@@ -10,7 +10,7 @@ import {
 } from '../constants/tokens'
 
 type SponsoredSpot = {
-  id: string
+  id: string | null
   name: string
   address?: string | null
   price_per_hour?: number | null
