@@ -104,4 +104,20 @@ app.get('/health', (req, res) => {
 const errorHandler = require('./middleware/errorHandler')
 app.use(errorHandler)
 
-app.listen(3000);
+const PORT = Number(process.env.PORT) || 3000
+const server = app.listen(PORT, () => {
+  console.log(`parkcity api listening on port ${PORT}`)
+})
+
+// The platform sends SIGTERM before replacing a task during a deploy.
+// Stop taking new connections and let in-flight requests finish.
+function shutdown(signal) {
+  console.log(`${signal} received, shutting down`)
+  server.close(() => process.exit(0))
+  // The load balancer keeps idle keep-alive connections open; drop them.
+  server.closeIdleConnections()
+  setTimeout(() => process.exit(0), 10000).unref()
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))

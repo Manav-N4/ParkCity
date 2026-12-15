@@ -1,5 +1,5 @@
 
-export const API_BASE_URL = 'https://parkcity.onrender.com';
+export const API_BASE_URL = 'https://pa-9ec9258854bb4f55903fdc7c9c8ff109.ecs.ap-south-1.on.aws';
 
 export type PlaceDetails = {
   lat: number;
