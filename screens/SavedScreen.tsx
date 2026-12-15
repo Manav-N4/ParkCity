@@ -41,9 +41,10 @@ import {
   typography,
 } from '../constants/tokens';
 
-import ParkingSpotCard, {
-  visibleCardLimit,
-} from '../components/ParkingSpotCard';
+import SavedSpotTicket, {
+  SAVED_TICKET_GAP,
+  SAVED_TICKET_HEIGHT,
+} from '../components/SavedSpotTicket';
 import SkeletonCard from '../components/ui/SkeletonCard';
 import EmptyState from '../components/ui/EmptyState';
 import PrimaryButton from '../components/ui/PrimaryButton';
@@ -53,10 +54,19 @@ type Props = CompositeScreenProps<
   NativeStackScreenProps<RootStackParamList>
 >;
 
-// Must match ParkingSpotCard's fixed height (285) and bottom margin,
-// so the swipe action lines up with the card.
-const REMOVE_ACTION_HEIGHT = 285;
+// The swipe action matches the ticket's fixed height and bottom margin.
+const REMOVE_ACTION_HEIGHT = SAVED_TICKET_HEIGHT;
 const REMOVE_SLOT_WIDTH = 100;
+
+// Tickets are a fixed height, so the scroll offset tells which have come
+// into view. One extra ticket loads ahead as a buffer.
+function visibleCardLimit(scrollY: number, viewportHeight: number) {
+  return (
+    Math.floor(
+      (scrollY + viewportHeight) / (SAVED_TICKET_HEIGHT + SAVED_TICKET_GAP),
+    ) + 1
+  );
+}
 
 export default function SavedScreen({ navigation }: Props) {
   const { colors } = useTheme();
@@ -156,17 +166,6 @@ export default function SavedScreen({ navigation }: Props) {
     }
   };
 
-  const handleCardSavedChange = (
-    spotId: string,
-    isSaved: boolean,
-  ) => {
-    if (!isSaved) {
-      setSavedSpots((previous) =>
-        previous.filter((item) => item.id !== spotId),
-      );
-    }
-  };
-
   const convertToParkingSpot = (spot: SavedSpot): ParkingSpot => ({
     id: spot.id,
     google_place_id: spot.google_place_id,
@@ -177,6 +176,12 @@ export default function SavedScreen({ navigation }: Props) {
     price_per_hour: spot.price_per_hour,
     source: spot.source,
     photo_lookup_url: spot.photo_lookup_url ?? null,
+    verification_tier: spot.verification_tier,
+    available_count: spot.available_count,
+    total_count: spot.total_count,
+    availability_status: spot.availability_status,
+    availability_updated_at: spot.availability_updated_at,
+    offers: spot.offers,
   });
 
   const renderRightActions = (spot: SavedSpot) => (
@@ -317,13 +322,19 @@ export default function SavedScreen({ navigation }: Props) {
               overshootRight={false}
               rightThreshold={40}
             >
-              <ParkingSpotCard
+              <SavedSpotTicket
                 spot={convertToParkingSpot(spot)}
-                navigation={navigation}
-                isInitiallySaved={true}
-                onSavedChange={(isSaved) =>
-                  handleCardSavedChange(spot.id, isSaved)
+                onPress={() =>
+                  navigation.navigate('ParkingDetails', {
+                    spot: convertToParkingSpot(spot),
+                  })
                 }
+                onRemove={() => {
+                  haptics.light();
+                  void handleRemove(spot);
+                }}
+                removing={removingId === spot.id}
+                removeDisabled={removingId !== null}
                 photoVisible={index < photoLimit}
               />
             </Swipeable>
@@ -407,13 +418,13 @@ const createStyles = (colors: typeof lightColors) =>
     removeSlot: {
       width: REMOVE_SLOT_WIDTH,
       height: REMOVE_ACTION_HEIGHT,
-      marginBottom: spacing.lg,
+      marginBottom: SAVED_TICKET_GAP,
       paddingLeft: 12,
     },
 
     removeAction: {
       flex: 1,
-      borderRadius: radius.xxl,
+      borderRadius: radius.xl,
       alignItems: 'center',
       justifyContent: 'center',
       gap: 6,
