@@ -2,6 +2,7 @@ const express = require('express')
 const router = express.Router()
 const supabase = require('../supabase')
 const { withPhotoLookup } = require('../lib/spotPhotos')
+const { loadEnrichment, enrichSpot } = require('../lib/spotEnrichment')
 
 router.post('/toggle', async (req, res) => {
   try {
@@ -70,7 +71,13 @@ router.get('/', async (req, res) => {
       throw new Error('Something went wrong')
     }
 
-    return res.json((spots || []).map(withPhotoLookup))
+    // Same price / availability / verification as search shows for these
+    // spots (real data first, then demo fallbacks in demo mode).
+    const list = spots || []
+    const ctx = await loadEnrichment(list.map((s) => s.id))
+    const now = Date.now()
+
+    return res.json(list.map((spot) => withPhotoLookup(enrichSpot(spot, ctx, now))))
   } catch (error) {
     console.error('saved spots fetch error:', error)
     return res.status(500).json({ error: error.message })

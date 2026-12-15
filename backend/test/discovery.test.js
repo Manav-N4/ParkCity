@@ -25,6 +25,7 @@ function makeQuery(table) {
     lte(col, val) { filters.push((r) => r[col] <= val); return q },
     gte(col, val) { filters.push((r) => r[col] >= val); return q },
     overlaps(col, vals) { filters.push((r) => (r[col] || []).some((v) => vals.includes(v))); return q },
+    order() { return q },
     update(values) { op = 'update'; payload = values; return q },
     maybeSingle() { return run().then((res) => ({ ...res, data: res.data?.[0] ?? null })) },
     then(resolve, reject) { return run().then(resolve, reject) },
@@ -749,4 +750,23 @@ test('demo spot: details refresh returns the same availability as the search car
   assert.equal(detail.total_count, card.total_count)
   assert.equal(detail.availability_status, 'live')
   assert.equal(db.live_availability.length, 0, 'nothing written')
+})
+
+test('saved spots carry the same price and availability as the search card', async () => {
+  process.env.DEMO_MODE = 'true'
+  db.saved_spots = [{ user_id: 'u1', spot_id: 'saved-1', saved_at: iso(-1000) }]
+  rpcHandlers.get_parking_spots_by_ids = () => ({
+    data: [{ ...spot('saved-1', 100), price_per_hour: null }],
+    error: null,
+  })
+  const ctx = await enrich.loadEnrichment(['saved-1'])
+  const card = enrich.enrichSpot({ ...spot('saved-1', 100), price_per_hour: null }, ctx)
+  const router = require('../routes/saved')
+  const list = await withApp(router, '/saved', async (base) => (await fetch(`${base}/`)).json())
+  assert.equal(list.length, 1)
+  assert.equal(typeof list[0].price_per_hour, 'number', 'demo price filled in')
+  assert.equal(list[0].price_per_hour, card.price_per_hour)
+  assert.equal(list[0].available_count, card.available_count)
+  assert.equal(list[0].total_count, card.total_count)
+  assert.equal(list[0].verification_tier, card.verification_tier)
 })
