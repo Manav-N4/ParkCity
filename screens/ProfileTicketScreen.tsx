@@ -252,7 +252,7 @@ export default function ProfileTicketScreen({ navigation }: Props) {
               style={styles.actionButton}
             />
             <PrimaryButton
-              title="Save to photos"
+              title="Save"
               onPress={() => void handleSave()}
               loading={busy === 'save'}
               disabled={busy !== null}

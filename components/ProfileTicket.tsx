@@ -2,46 +2,47 @@ import { forwardRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useFonts } from 'expo-font';
-import QRCode from 'react-native-qrcode-svg';
 
+import BrandedQRCode from './ui/BrandedQRCode';
 import {
   colors as lightColors,
   fontWeight,
-  letterSpacing,
 } from '../constants/tokens';
-import {
-  ONBOARDING_LOGO_ASPECT_RATIO,
-  onboardingImages,
-} from '../constants/images';
 import type { PublicProfile } from '../lib/api';
 import { buildProfileQrValue, formatMemberId } from '../lib/profileQr';
 
-// The digital parking ticket that carries a member's profile QR code.
+// The member's digital parking ticket, carrying their profile QR code.
 //
-// Like a printed ticket, it looks the same in light and dark mode, so it uses
-// fixed colours rather than the theme. The outer "canvas" is part of the
-// component: it's what gets saved/shared as a PNG, giving the image a clean
-// background and letting the perforation notches read as cut-outs.
+// Follows the parkcity-web ticket (components/sections/Exit.tsx): a calm
+// cream ticket with one hero element, generous space, Barlow Condensed
+// uppercase type, wide caps labels, a 2px dashed perforation with real
+// semicircle bites, and a stub holding only the P mark and one caps line.
+//
+// Like a printed ticket it looks the same in light and dark mode, so it uses
+// fixed colours. The outer canvas is part of the component: it's what gets
+// saved/shared as a PNG, and the bites are "holes" showing it.
 
 const PALETTE = {
-  canvas: lightColors.background, // #FAF6EE
-  ivory: '#FFFDF7',
-  band: lightColors.champagneSoft,
-  gold: lightColors.gold,
-  goldDeep: lightColors.goldDeep,
-  champagne: lightColors.champagne,
-  hairline: lightColors.borderStrong,
+  canvas: lightColors.background, // cream #FAF6EE
+  paper: '#FFFDF8',
   ink: lightColors.text,
   muted: lightColors.textSecondary,
+  line: lightColors.border,
+  lineStrong: lightColors.borderStrong,
+  gold: lightColors.gold,
+  goldDeep: lightColors.goldDeep,
   qrInk: '#14110C',
-  qrPaper: '#FFFFFF',
 };
 
-const PLATE_FONT = 'BarlowCondensed-SemiBold';
+const DISPLAY_FONT = 'BarlowCondensed-SemiBold';
 
 const CANVAS_PADDING = 20;
-const NOTCH = 26;
-const DASHES = Array.from({ length: 16 }, (_, i) => i);
+const RADIUS = 28;
+const PAD = 28;
+const BITE = 14; // bite radius, the web's --cut-r
+const STUB_HEIGHT = 72; // the web's --stub-h (4.5rem)
+const MARK = require('../assets/splash-mark.png');
+const DASHES = Array.from({ length: 20 }, (_, i) => i);
 
 type Props = {
   profile: PublicProfile;
@@ -64,141 +65,122 @@ function memberSince(iso: string) {
     .toUpperCase();
 }
 
-// A notch on one side of the perforation: a half-circle cut-out with a gold
-// edge, clipped so only the inner half shows.
-function Notch({ side }: { side: 'left' | 'right' }) {
-  return (
-    <View
-      pointerEvents="none"
-      style={[
-        styles.notchClip,
-        side === 'left' ? styles.notchClipLeft : styles.notchClipRight,
-      ]}
-    >
-      <View
-        style={[
-          styles.notchCircle,
-          side === 'left' ? styles.notchCircleLeft : styles.notchCircleRight,
-        ]}
-      />
-    </View>
-  );
-}
-
 const ProfileTicket = forwardRef<View, Props>(function ProfileTicket(
   { profile, width },
   ref
 ) {
   const [fontLoaded] = useFonts({
-    [PLATE_FONT]: require('../assets/fonts/BarlowCondensed-SemiBold.ttf'),
+    [DISPLAY_FONT]: require('../assets/fonts/BarlowCondensed-SemiBold.ttf'),
   });
 
+  const display = fontLoaded
+    ? { fontFamily: DISPLAY_FONT }
+    : { fontWeight: fontWeight.bold };
+
   const qrValue = buildProfileQrValue(profile.public_id);
-
-  // QR sizing: the library draws its quiet zone inside `size`, so the code
-  // sits on a white tile instead, with at least 4 modules of white margin
-  // (a profile code is QR version 3: 29 modules).
-  const qrSize = Math.round(width * 0.56);
-  const qrPadding = Math.ceil((qrSize / 25) * 4);
-
+  const qrSize = Math.round(width * 0.62);
   const displayName = profile.name?.trim() || 'ParkCity member';
   const since = memberSince(profile.member_since);
-  const serialFont = fontLoaded
-    ? { fontFamily: PLATE_FONT }
-    : { fontWeight: fontWeight.bold };
 
   return (
     // collapsable={false}: Android must keep this view so it can be captured.
     <View ref={ref} collapsable={false} style={styles.canvas}>
       <View style={[styles.shadowWrap, { width }]}>
         <View style={styles.ticket}>
-          {/* Brand band */}
-          <View style={styles.band}>
-            <Image
-              source={onboardingImages.logo}
-              style={[styles.logo, { aspectRatio: ONBOARDING_LOGO_ASPECT_RATIO }]}
-              contentFit="contain"
-              accessible={false}
-            />
-          </View>
-
-          {/* Identity */}
-          <View style={styles.identity}>
-            <View style={styles.avatarRing}>
-              {profile.avatar_url ? (
+          {/* ---------- Ticket body ---------- */}
+          <View style={styles.body}>
+            {/* Header: brand + pass type */}
+            <View style={styles.headerRow}>
+              <View style={styles.brand}>
                 <Image
-                  source={{ uri: profile.avatar_url }}
-                  style={styles.avatar}
-                  contentFit="cover"
+                  source={MARK}
+                  style={styles.brandMark}
+                  contentFit="contain"
                   accessible={false}
                 />
-              ) : (
-                <View style={[styles.avatar, styles.avatarFallback]}>
-                  <Text style={styles.avatarInitials}>
-                    {initialsOf(profile.name)}
-                  </Text>
-                </View>
-              )}
+                <Text style={[styles.wordmark, display]}>PARKCITY</Text>
+              </View>
+              <Text style={[styles.caps, styles.passType]}>MEMBER PASS</Text>
             </View>
 
-            <Text style={styles.name} numberOfLines={2}>
-              {displayName}
-            </Text>
+            {/* The hero: the QR, straight on the paper */}
+            <View style={styles.qrBlock}>
+              <BrandedQRCode
+                value={qrValue}
+                size={qrSize}
+                color={PALETTE.qrInk}
+                eyeColor={PALETTE.goldDeep}
+                background={PALETTE.paper}
+                logo={MARK}
+              />
+            </View>
 
-            <View style={styles.memberRow}>
-              <View style={styles.diamond} />
-              <Text style={styles.memberLabel}>PARKCITY MEMBER</Text>
-              <View style={styles.diamond} />
+            {/* Who it's issued to */}
+            <View style={styles.identity}>
+              <View style={styles.avatarRing}>
+                {profile.avatar_url ? (
+                  <Image
+                    source={{ uri: profile.avatar_url }}
+                    style={styles.avatar}
+                    contentFit="cover"
+                    accessible={false}
+                  />
+                ) : (
+                  <View style={[styles.avatar, styles.avatarFallback]}>
+                    <Text style={[styles.avatarInitials, display]}>
+                      {initialsOf(profile.name)}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.identityText}>
+                <Text
+                  style={[styles.name, display]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.6}
+                >
+                  {displayName.toUpperCase()}
+                </Text>
+                {since && (
+                  <Text style={styles.caps}>MEMBER SINCE {since}</Text>
+                )}
+              </View>
             </View>
           </View>
 
-          {/* Perforation */}
-          <View style={styles.perforation}>
-            <Notch side="left" />
-            <View style={styles.dashes}>
+          {/* ---------- Stub, below the perforation ---------- */}
+          <View style={styles.stub}>
+            {/* Perforation: a 2px dashed line along the stub's top edge.
+                Drawn as dashes because Android can't dash a single border. */}
+            <View style={styles.perforation} pointerEvents="none">
               {DASHES.map((d) => (
                 <View key={d} style={styles.dash} />
               ))}
             </View>
-            <Notch side="right" />
-          </View>
 
-          {/* QR */}
-          <View style={styles.qrSection}>
-            <View style={[styles.qrTile, { padding: qrPadding }]}>
-              <QRCode
-                value={qrValue}
-                size={qrSize}
-                color={PALETTE.qrInk}
-                backgroundColor={PALETTE.qrPaper}
-                ecl="M"
-              />
-            </View>
-
-            <Text style={styles.instruction}>
-              Scan to view my ParkCity profile
+            <Image
+              source={MARK}
+              style={styles.stubMark}
+              contentFit="contain"
+              accessible={false}
+            />
+            <Text
+              style={[styles.caps, styles.memberId]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+              accessibilityLabel={`Member ID ${formatMemberId(profile.public_id)}`}
+            >
+              {formatMemberId(profile.public_id)}
             </Text>
           </View>
 
-          {/* Serial strip */}
-          <View style={styles.serial}>
-            <View style={styles.serialField}>
-              <Text style={styles.serialLabel}>MEMBER ID</Text>
-              <Text style={[styles.serialValue, serialFont]} numberOfLines={1}>
-                {formatMemberId(profile.public_id)}
-              </Text>
-            </View>
-
-            {since && (
-              <>
-                <View style={styles.serialDivider} />
-                <View style={[styles.serialField, styles.serialFieldRight]}>
-                  <Text style={styles.serialLabel}>MEMBER SINCE</Text>
-                  <Text style={[styles.serialValue, serialFont]}>{since}</Text>
-                </View>
-              </>
-            )}
-          </View>
+          {/* Semicircle bites cut on the perforation line. They show the
+              canvas, so they read as holes in the paper. */}
+          <View style={[styles.bite, styles.biteLeft]} pointerEvents="none" />
+          <View style={[styles.bite, styles.biteRight]} pointerEvents="none" />
         </View>
       </View>
     </View>
@@ -209,227 +191,185 @@ export default ProfileTicket;
 
 export const PROFILE_TICKET_CANVAS_PADDING = CANVAS_PADDING;
 
+// Wide caps labels: the web's `caps` utility (11px, 600, 0.22em).
+const CAPS_TRACKING = 11 * 0.22;
+
 const styles = StyleSheet.create({
   canvas: {
     alignSelf: 'center',
     padding: CANVAS_PADDING,
     backgroundColor: PALETTE.canvas,
-    borderRadius: 28,
+    borderRadius: RADIUS + CANVAS_PADDING / 2,
   },
 
-  // Shadow lives outside the clipped ticket (iOS drops shadows on views
-  // with overflow hidden).
+  // Warm shadow outside the clipped ticket (iOS drops shadows on views with
+  // overflow hidden). Shadow colour #3B2F15, like the web's --shadow-lg.
   shadowWrap: {
-    borderRadius: 22,
-    backgroundColor: PALETTE.ivory,
-    shadowColor: '#3A2A08',
-    shadowOpacity: 0.14,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 6,
+    borderRadius: RADIUS,
+    backgroundColor: PALETTE.paper,
+    shadowColor: '#3B2F15',
+    shadowOpacity: 0.12,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 8,
   },
 
   ticket: {
-    borderRadius: 22,
-    borderWidth: 1.5,
-    borderColor: PALETTE.champagne,
-    backgroundColor: PALETTE.ivory,
+    borderRadius: RADIUS,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: PALETTE.line,
+    backgroundColor: PALETTE.paper,
     overflow: 'hidden',
   },
 
-  band: {
-    alignItems: 'center',
-    paddingVertical: 14,
-    backgroundColor: PALETTE.band,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: PALETTE.champagne,
+  body: {
+    paddingHorizontal: PAD,
+    paddingTop: PAD - 2,
+    paddingBottom: PAD,
   },
 
-  logo: {
-    width: 118,
+  caps: {
+    color: PALETTE.muted,
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: fontWeight.semibold,
+    letterSpacing: CAPS_TRACKING,
+  },
+
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+
+  brand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+
+  brandMark: {
+    width: 18,
+    height: 18,
+  },
+
+  wordmark: {
+    color: PALETTE.ink,
+    fontSize: 17,
+    lineHeight: 20,
+    letterSpacing: 3,
+  },
+
+  passType: {
+    color: PALETTE.goldDeep,
+  },
+
+  qrBlock: {
+    alignItems: 'center',
+    marginTop: 26,
   },
 
   identity: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingTop: 20,
-    paddingBottom: 18,
+    alignSelf: 'center',
+    maxWidth: '100%',
+    gap: 12,
+    marginTop: 22,
   },
 
   avatarRing: {
-    padding: 3,
-    borderRadius: 48,
+    padding: 2,
+    borderRadius: 28,
     borderWidth: 1.5,
     borderColor: PALETTE.gold,
-    backgroundColor: PALETTE.ivory,
   },
 
   avatar: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
   },
 
   avatarFallback: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: PALETTE.band,
+    backgroundColor: lightColors.champagneSoft,
   },
 
   avatarInitials: {
     color: PALETTE.goldDeep,
-    fontSize: 26,
-    fontWeight: fontWeight.bold,
+    fontSize: 18,
   },
 
-  name: {
-    marginTop: 12,
-    color: PALETTE.ink,
-    fontSize: 21,
-    lineHeight: 27,
-    fontWeight: fontWeight.bold,
-    letterSpacing: letterSpacing.tight,
-    textAlign: 'center',
-  },
-
-  memberRow: {
-    marginTop: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-
-  diamond: {
-    width: 5,
-    height: 5,
-    backgroundColor: PALETTE.gold,
-    transform: [{ rotate: '45deg' }],
-  },
-
-  memberLabel: {
-    color: PALETTE.goldDeep,
-    fontSize: 10.5,
-    lineHeight: 14,
-    fontWeight: fontWeight.semibold,
-    letterSpacing: 2,
-  },
-
-  perforation: {
-    height: NOTCH,
-    justifyContent: 'center',
-  },
-
-  dashes: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: NOTCH / 2 + 10,
-  },
-
-  dash: {
-    flex: 1,
-    height: 1.5,
-    marginHorizontal: 2.5,
-    borderRadius: 1,
-    backgroundColor: PALETTE.champagne,
-  },
-
-  notchClip: {
-    position: 'absolute',
-    top: 0,
-    width: NOTCH / 2,
-    height: NOTCH,
-    overflow: 'hidden',
-  },
-
-  notchClipLeft: {
-    left: 0,
-  },
-
-  notchClipRight: {
-    right: 0,
-  },
-
-  notchCircle: {
-    position: 'absolute',
-    top: 0,
-    width: NOTCH,
-    height: NOTCH,
-    borderRadius: NOTCH / 2,
-    borderWidth: 1.5,
-    borderColor: PALETTE.champagne,
-    backgroundColor: PALETTE.canvas,
-  },
-
-  notchCircleLeft: {
-    left: -NOTCH / 2,
-  },
-
-  notchCircleRight: {
-    right: -NOTCH / 2,
-  },
-
-  qrSection: {
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingTop: 14,
-    paddingBottom: 18,
-  },
-
-  qrTile: {
-    borderRadius: 16,
-    backgroundColor: PALETTE.qrPaper,
-    borderWidth: 1,
-    borderColor: PALETTE.hairline,
-  },
-
-  instruction: {
-    marginTop: 12,
-    color: PALETTE.muted,
-    fontSize: 13,
-    lineHeight: 18,
-    textAlign: 'center',
-  },
-
-  serial: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    backgroundColor: PALETTE.band,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: PALETTE.champagne,
-  },
-
-  serialField: {
-    flex: 1,
+  identityText: {
+    flexShrink: 1,
     minWidth: 0,
   },
 
-  serialFieldRight: {
-    flex: 0,
-    alignItems: 'flex-end',
-  },
-
-  serialDivider: {
-    width: StyleSheet.hairlineWidth,
-    alignSelf: 'stretch',
-    marginHorizontal: 14,
-    backgroundColor: PALETTE.champagne,
-  },
-
-  serialLabel: {
-    color: PALETTE.muted,
-    fontSize: 9,
-    lineHeight: 12,
-    fontWeight: fontWeight.semibold,
-    letterSpacing: 1.2,
-  },
-
-  serialValue: {
-    marginTop: 2,
+  // The member's name is the ticket's title.
+  name: {
     color: PALETTE.ink,
-    fontSize: 15,
-    lineHeight: 19,
-    letterSpacing: 1.2,
+    fontSize: 26,
+    lineHeight: 28,
+    letterSpacing: 0.8,
+  },
+
+  // Stub: fixed height so the perforation (its 2px dashed top border) and
+  // the bites line up exactly. Centred mark + one caps line, like the web.
+  stub: {
+    height: STUB_HEIGHT,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: PAD,
+  },
+
+  perforation: {
+    position: 'absolute',
+    top: 0,
+    left: BITE + 6,
+    right: BITE + 6,
+    height: 2,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+
+  dash: {
+    width: 7,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: PALETTE.lineStrong,
+  },
+
+  stubMark: {
+    width: 20,
+    height: 20,
+  },
+
+  memberId: {
+    flexShrink: 1,
+    fontSize: 12,
+    lineHeight: 16,
+    color: PALETTE.muted,
+  },
+
+  // Bites centred on the perforation line (1px inside the stub's top edge).
+  bite: {
+    position: 'absolute',
+    bottom: STUB_HEIGHT - 1 - BITE,
+    width: BITE * 2,
+    height: BITE * 2,
+    borderRadius: BITE,
+    backgroundColor: PALETTE.canvas,
+  },
+
+  biteLeft: {
+    left: -BITE,
+  },
+
+  biteRight: {
+    right: -BITE,
   },
 });
