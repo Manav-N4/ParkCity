@@ -17,6 +17,11 @@ Everything below is one-time setup. Run the commands in **AWS CloudShell**
 (the `>_` icon in the AWS console, region set to Mumbai). It already has the
 AWS CLI and is signed in as you, so nothing needs installing locally.
 
+CloudShell forgets variables when its session ends. If you come back later,
+re-run the `export` lines from step 0 before continuing, or commands that use
+`$ACCOUNT_ID` and `$AWS_REGION` will point at the wrong resources. Run
+`export AWS_PAGER=""` too, so long output doesn't stop at a `:` prompt.
+
 ## 0. Account basics
 
 - Classic accounts: sign up with the Paid plan (credits still apply), turn on
@@ -112,16 +117,28 @@ aws iam create-role --role-name ecsInfrastructureRoleForExpressServices --assume
 }'
 aws iam attach-role-policy --role-name ecsInfrastructureRoleForExpressServices \
   --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices
+
+# ECS's own service-linked role. New accounts may not have it yet; an
+# "already exists" error here is fine.
+aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com
 ```
+
+New roles can take a minute to work everywhere. If the first deploy says it
+cannot assume one of these roles, wait a minute and re-run it.
 
 ## 4. Let GitHub Actions deploy (OIDC)
 
-Find the repository's exact name (the trust policy is case-sensitive):
+GitHub's token names the repository with numeric owner and repo IDs, in the
+form `repo:<owner>@<owner id>/<repo>@<repo id>:environment:production`. The
+trust policy must match it exactly, including case. For this repository:
 
 ```bash
-# On your laptop: gh repo view --json nameWithOwner -q .nameWithOwner
-export GITHUB_REPO="Manav-N4/parkcity"   # replace with the exact output
+export GITHUB_SUB="repo:Manav-N4@218185714/ParkCity@1339794828:environment:production"
 ```
+
+To check the value for another repository, run a deploy, then read the
+`userName` of the failed `AssumeRoleWithWebIdentity` event:
+`aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity --max-results 1`.
 
 ```bash
 aws iam create-open-id-connect-provider \
@@ -134,11 +151,11 @@ aws iam create-role --role-name parkcity-github-deploy --assume-role-policy-docu
   \"Statement\": [{
     \"Effect\": \"Allow\",
     \"Principal\": {\"Federated\": \"arn:aws:iam::$ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com\"},
-    \"Action\": \"sts:AssumeRoleWithWebIdentity\",
+    \"Action\": [\"sts:AssumeRoleWithWebIdentity\", \"sts:TagSession\"],
     \"Condition\": {
       \"StringEquals\": {
         \"token.actions.githubusercontent.com:aud\": \"sts.amazonaws.com\",
-        \"token.actions.githubusercontent.com:sub\": \"repo:$GITHUB_REPO:environment:production\"
+        \"token.actions.githubusercontent.com:sub\": \"$GITHUB_SUB\"
       }
     }
   }]
@@ -150,7 +167,7 @@ aws iam put-role-policy --role-name parkcity-github-deploy --policy-name parkcit
   \"Statement\": [
     {\"Effect\": \"Allow\", \"Action\": \"ecr:GetAuthorizationToken\", \"Resource\": \"*\"},
     {\"Effect\": \"Allow\",
-     \"Action\": [\"ecr:BatchCheckLayerAvailability\", \"ecr:InitiateLayerUpload\", \"ecr:UploadLayerPart\",
+     \"Action\": [\"ecr:BatchCheckLayerAvailability\", \"ecr:GetDownloadUrlForLayer\", \"ecr:InitiateLayerUpload\", \"ecr:UploadLayerPart\",
                   \"ecr:CompleteLayerUpload\", \"ecr:PutImage\", \"ecr:BatchGetImage\", \"ecr:DescribeImages\"],
      \"Resource\": \"arn:aws:ecr:$AWS_REGION:$ACCOUNT_ID:repository/parkcity-api\"},
     {\"Effect\": \"Allow\",
