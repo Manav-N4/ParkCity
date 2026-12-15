@@ -1,0 +1,151 @@
+name: Deploy API to AWS
+
+# Builds backend/ into a container image, pushes it to ECR and deploys it to
+# the ECS Express Mode service. One-time AWS setup: backend/DEPLOY_AWS.md.
+#
+# GitHub holds no AWS keys. The job signs in with a short-lived OIDC token
+# that only this repository's "production" environment can use. Secrets live
+# in AWS SSM Parameter Store and are injected into the container at start.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/deploy-api.yml'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  ECR_REPOSITORY: parkcity-api
+  SERVICE_NAME: parkcity-api
+  PARAM_PATH: /parkcity/backend
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+
+    steps:
+      - name: Check repository variables
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+        run: |
+          missing=0
+          for name in AWS_REGION AWS_ACCOUNT_ID SUPABASE_URL; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Variable $name is not set in the production environment"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: actions/checkout@v6
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/parkcity-github-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Sign in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        id: image
+        working-directory: backend
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE="$REGISTRY/$ECR_REPOSITORY:$GITHUB_SHA"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+          # Tags are immutable, so a re-run of the same commit reuses its image.
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+               --image-ids imageTag="$GITHUB_SHA" > /dev/null 2>&1; then
+            echo "Image for $GITHUB_SHA already exists, skipping build"
+            exit 0
+          fi
+
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Build container settings
+        id: settings
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          PUBLIC_API_BASE_URL: ${{ vars.PUBLIC_API_BASE_URL }}
+          PHOTO_DAILY_LIMIT: ${{ vars.PHOTO_DAILY_LIMIT }}
+          DEMO_MODE: ${{ vars.DEMO_MODE }}
+          STREETVIEW_ENABLED: ${{ vars.STREETVIEW_ENABLED }}
+        run: |
+          # Plain settings. Empty values are left out.
+          environment=$(jq -cn \
+            --arg supabase_url "$SUPABASE_URL" \
+            --arg public_url "$PUBLIC_API_BASE_URL" \
+            --arg photo_limit "$PHOTO_DAILY_LIMIT" \
+            --arg demo_mode "$DEMO_MODE" \
+            '[
+              {name: "NODE_ENV", value: "production"},
+              {name: "PORT", value: "3000"},
+              {name: "SUPABASE_URL", value: $supabase_url},
+              {name: "PUBLIC_API_BASE_URL", value: $public_url},
+              {name: "PHOTO_DAILY_LIMIT", value: $photo_limit},
+              {name: "DEMO_MODE", value: $demo_mode}
+            ] | map(select(.value != ""))')
+
+          # Secrets: every name here must exist in Parameter Store, or the
+          # task fails to start.
+          names='["SUPABASE_SERVICE_ROLE_KEY","GOOGLE_PLACES_API_KEY","RAZORPAY_KEY_ID","RAZORPAY_KEY_SECRET","RAZORPAY_WEBHOOK_SECRET"]'
+          if [ "$STREETVIEW_ENABLED" = "true" ]; then
+            names=$(jq -c '. + ["STREETVIEW_API_KEY","STREETVIEW_URL_SIGNING_SECRET"]' <<< "$names")
+          fi
+          prefix="arn:aws:ssm:$AWS_REGION:$AWS_ACCOUNT_ID:parameter$PARAM_PATH"
+          secrets=$(jq -c --arg prefix "$prefix" \
+            'map({name: ., valueFrom: "\($prefix)/\(.)"})' <<< "$names")
+
+          echo "environment=$environment" >> "$GITHUB_OUTPUT"
+          echo "secrets=$secrets" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to ECS Express Mode
+        id: deploy
+        uses: aws-actions/amazon-ecs-deploy-express-service@v1
+        with:
+          service-name: ${{ env.SERVICE_NAME }}
+          image: ${{ steps.image.outputs.image }}
+          execution-role-arn: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/ecsTaskExecutionRole
+          infrastructure-role-arn: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/ecsInfrastructureRoleForExpressServices
+          container-port: 3000
+          health-check-path: /health
+          cpu: 512
+          memory: 1024
+          # Rate limits and the photo budget are kept in memory, so the API
+          # must run as exactly one task. Raise only after moving them to the
+          # database.
+          min-task-count: 1
+          max-task-count: 1
+          environment-variables: ${{ steps.settings.outputs.environment }}
+          secrets: ${{ steps.settings.outputs.secrets }}
+
+      - name: Summary
+        env:
+          ENDPOINT: ${{ steps.deploy.outputs.endpoint }}
+        run: |
+          {
+            echo "### API deployed"
+            echo ""
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Endpoint: $ENDPOINT"
+            echo "- Health: $ENDPOINT/health"
+          } >> "$GITHUB_STEP_SUMMARY"
