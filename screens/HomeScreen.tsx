@@ -48,10 +48,12 @@ import {
   letterSpacing,
   radius,
   shadow,
+  size,
   spacing,
   typography,
 } from '../constants/tokens';
 import { destinationImages } from '../constants/images';
+import ActiveParkingBubble from '../components/ActiveParkingBubble';
 import {
   getPlaceDetails,
   searchNearbyParking,
@@ -128,9 +130,12 @@ const FRESH_FIX_TIMEOUT_MS = 12 * 1000;
 const DESTINATION_CARD_WIDTH = 200;
 const DESTINATION_CARD_GAP = 12;
 
-// Bubble height + its bottom offset + breathing room, so the
+// Gap between the tab pill and the currently-parked bubble above it.
+const ACTIVE_BUBBLE_GAP = 12;
+
+// Bubble height + its gap above the tab pill + breathing room, so the
 // currently-parked bubble never covers the last card.
-const ACTIVE_BUBBLE_CLEARANCE = 112;
+const ACTIVE_BUBBLE_CLEARANCE = 60 + ACTIVE_BUBBLE_GAP + spacing.lg;
 
 // Places the user picked from search suggestions, stored on the device.
 type RecentSearch = { placeId: string; description: string };
@@ -220,6 +225,9 @@ export default function HomeScreen({ navigation }: Props) {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight();
+  // The tab pill is docked this far above the screen edge (same rule as in
+  // MainTabNavigator); the reported tab bar height doesn't include it.
+  const tabDockOffset = Math.max(insets.bottom, spacing.sm);
 
   const [parkingSpots, setParkingSpots] = useState<ParkingSpot[]>([]);
   const [sponsored, setSponsored] = useState<SponsoredSpotData | null>(null);
@@ -1087,7 +1095,8 @@ export default function HomeScreen({ navigation }: Props) {
           {
             paddingBottom:
               (activeSession ? ACTIVE_BUBBLE_CLEARANCE : spacing.lg) +
-              tabBarHeight,
+              tabBarHeight +
+              tabDockOffset,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -1362,41 +1371,19 @@ export default function HomeScreen({ navigation }: Props) {
       </ScrollView>
 
       {activeSession && (
-        <Pressable
+        <ActiveParkingBubble
+          spotName={activeSession.parking_spots?.name ?? 'Parking location'}
+          checkedInAt={activeSession.checked_in_at}
+          // The tab pill floats above the safe-area inset, which the
+          // reported tab bar height doesn't include.
+          bottom={tabBarHeight + tabDockOffset + ACTIVE_BUBBLE_GAP}
+          width={Math.min(size.tabPillMaxWidth, windowWidth - spacing.lg * 2)}
           onPress={() =>
             navigation.navigate('ActiveParking', {
               session: activeSession,
             })
           }
-          style={({ pressed }) => [
-            styles.activeBubble,
-            { bottom: tabBarHeight + spacing.sm },
-            pressed && styles.activeBubblePressed,
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="View your active parking session"
-        >
-          <View style={styles.activeIcon}>
-            <Ionicons name="car" size={20} color={colors.primary} />
-          </View>
-
-          <View style={styles.activeContent}>
-            <View style={styles.activeStatusRow}>
-              <View style={styles.activeDot} />
-              <Text style={styles.activeOverline}>CURRENTLY PARKED</Text>
-            </View>
-
-            <Text style={styles.activeName} numberOfLines={1}>
-              {activeSession.parking_spots?.name ?? 'Parking location'}
-            </Text>
-          </View>
-
-          <Ionicons
-            name="chevron-forward"
-            size={20}
-            color={colors.textSecondary}
-          />
-        </Pressable>
+        />
       )}
     </View>
   );
@@ -1989,72 +1976,5 @@ const createStyles = (colors: typeof lightColors) =>
       color: colors.text,
       fontSize: typography.small,
       lineHeight: typography.smallLineHeight,
-    },
-
-    // Currently parked bubble
-    activeBubble: {
-      position: 'absolute',
-      bottom: 12,
-      left: spacing.lg,
-      right: spacing.lg,
-      minHeight: 72,
-      paddingHorizontal: spacing.md,
-      paddingVertical: 12,
-      borderRadius: radius.xl,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.primarySoft,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      zIndex: 20,
-      ...shadow.lg,
-    },
-
-    activeBubblePressed: {
-      opacity: 0.85,
-      transform: [{ scale: 0.98 }],
-    },
-
-    activeIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: colors.primarySoft,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-
-    activeContent: {
-      flex: 1,
-      gap: 3,
-    },
-
-    activeStatusRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
-
-    activeDot: {
-      width: 7,
-      height: 7,
-      borderRadius: 4,
-      backgroundColor: colors.primary,
-    },
-
-    activeOverline: {
-      color: colors.primaryDeep,
-      fontSize: typography.overline,
-      lineHeight: typography.overlineLineHeight,
-      fontWeight: fontWeight.bold,
-      letterSpacing: letterSpacing.overline,
-    },
-
-    activeName: {
-      color: colors.text,
-      fontSize: 15,
-      lineHeight: 20,
-      fontWeight: fontWeight.semibold,
     },
   });
