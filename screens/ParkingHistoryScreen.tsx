@@ -1,7 +1,7 @@
 
 import { haptics } from '../lib/haptics';
 import { getErrorMessage } from '../lib/errorMessage';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Animated,
@@ -35,6 +35,7 @@ import {
   fontWeight,
   letterSpacing,
   radius,
+  shadow,
   spacing,
   typography,
 } from '../constants/tokens';
@@ -45,8 +46,13 @@ type Props = BottomTabNavigationProp<MainTabParamList>;
 
 type HistoryStyles = ReturnType<typeof createStyles>;
 
-// Loading placeholder shaped like the real screen (spend card, summary
-// tiles, session rows) so nothing jumps when the history arrives.
+// Width of the date block at the start of each session row; the row
+// dividers are inset by it so they start under the text.
+const DATE_BLOCK = 44;
+const ROW_PAD = spacing.md;
+
+// Loading placeholder shaped like the real screen (hero card, then a
+// grouped session list) so nothing jumps when the history arrives.
 function HistorySkeleton({
   styles,
   skeletonColor,
@@ -119,60 +125,44 @@ function HistorySkeleton({
       accessibilityRole="progressbar"
       accessibilityLabel="Loading parking history"
     >
-      {/* This month */}
-      <View style={styles.spendCard}>
-        <View style={styles.spendTop}>
-          <View style={[styles.spendMain, { gap: 8 }]}>
-            {bone(84, 10)}
-            {bone(132, 26, { borderRadius: 8 })}
-            {bone(150, 12)}
-          </View>
-          {bone(36, 36, { borderRadius: 18 })}
+      {/* Hero */}
+      <View style={styles.hero}>
+        <View style={[styles.heroTop, { gap: 10 }]}>
+          {bone(84, 10)}
+          {bone(160, 34, { borderRadius: 8 })}
+          {bone(140, 12)}
         </View>
-      </View>
-
-      {/* Summary tiles */}
-      <View style={styles.summaryRow}>
-        {[0, 1].map((tile) => (
-          <View key={tile} style={[styles.summaryCard, { gap: 8 }]}>
-            {bone('60%', 11)}
-            {bone('45%', 20, { borderRadius: 6 })}
-          </View>
-        ))}
+        <View style={styles.statRow}>
+          {[0, 1].map((stat) => (
+            <View key={stat} style={[styles.stat, { gap: 8 }]}>
+              {bone('55%', 10)}
+              {bone('40%', 18)}
+            </View>
+          ))}
+        </View>
       </View>
 
       {/* Recent activity */}
-      {bone(130, 18, { marginTop: spacing.sm })}
-      {bone(70, 10, { marginTop: spacing.md + 4, marginBottom: spacing.sm + 2 })}
+      {bone(130, 18, { marginTop: spacing.lg })}
+      {bone(90, 10, { marginTop: spacing.md, marginBottom: spacing.sm + 2 })}
 
-      {[0.72, 0.58, 0.66, 0.5].map((nameWidth, index) => (
-        <View key={index} style={styles.sessionCard}>
-          {bone(38, 38, { borderRadius: 19 })}
-
-          <View style={[styles.sessionInfo, { gap: 8, paddingTop: 2 }]}>
-            {bone(`${Math.round(nameWidth * 100)}%`, 14)}
-            {bone('82%', 11)}
-            {bone('48%', 11)}
+      <View style={styles.group}>
+        {[0.72, 0.58, 0.66, 0.5].map((nameWidth, index) => (
+          <View key={index}>
+            {index > 0 && <View style={styles.rowDivider} />}
+            <View style={styles.row}>
+              {bone(DATE_BLOCK, 44, { borderRadius: 12 })}
+              <View style={[styles.rowInfo, { gap: 8, paddingTop: 2 }]}>
+                {bone(`${Math.round(nameWidth * 100)}%`, 14)}
+                {bone('70%', 11)}
+              </View>
+              {bone(52, 15, { marginTop: 2 })}
+            </View>
           </View>
-
-          <View style={[styles.sessionRight, { gap: 10, paddingTop: 2 }]}>
-            {bone(48, 15)}
-            {bone(66, 20, { borderRadius: 10 })}
-          </View>
-        </View>
-      ))}
+        ))}
+      </View>
     </View>
   );
-}
-
-function formatDate(dateString: string) {
-  const date = new Date(dateString);
-
-  return date.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
 }
 
 function formatTime(dateString: string) {
@@ -203,6 +193,26 @@ function formatMonthHeading(dateString: string) {
   return new Date(dateString)
     .toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
     .toUpperCase();
+}
+
+// Date block: day of month and short weekday, e.g. "15" / "TUE".
+function dayOfMonth(dateString: string) {
+  return String(new Date(dateString).getDate());
+}
+
+function weekdayShort(dateString: string) {
+  return new Date(dateString)
+    .toLocaleDateString('en-IN', { weekday: 'short' })
+    .toUpperCase();
+}
+
+function formatFullDate(dateString: string) {
+  return new Date(dateString).toLocaleDateString('en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
 }
 
 export default function ParkingHistoryScreen() {
@@ -280,6 +290,24 @@ export default function ParkingHistoryScreen() {
     (item) => item.checked_out_at === null,
   ).length;
 
+  // Sessions grouped by month, keeping the API's order.
+  const monthGroups = useMemo(() => {
+    const groups: { heading: string; items: ParkingHistoryItem[] }[] = [];
+
+    for (const item of history) {
+      const heading = formatMonthHeading(item.checked_in_at);
+      const last = groups[groups.length - 1];
+
+      if (last && last.heading === heading) {
+        last.items.push(item);
+      } else {
+        groups.push({ heading, items: [item] });
+      }
+    }
+
+    return groups;
+  }, [history]);
+
   const openSignIn = () => {
     navigation
       .getParent<NativeStackNavigationProp<RootStackParamList>>()
@@ -300,39 +328,48 @@ export default function ParkingHistoryScreen() {
           : 'Unavailable'
         : `₹${item.estimated_cost.toFixed(2)}`;
 
+    const name = item.parking_spots?.name ?? 'Parking location';
+    const address = item.parking_spots?.address;
+    const duration = formatDuration(item.duration_minutes, item.checked_in_at);
+
     return (
-      <View key={item.id} style={styles.sessionCard}>
+      <View
+        style={styles.row}
+        accessible
+        accessibilityLabel={`${name}. ${formatFullDate(item.checked_in_at)}, ${timeRange}, ${duration}. ${costText}.${isActive ? ' Active.' : ''}`}
+      >
         <View
-          style={[
-            styles.sessionIcon,
-            isActive ? styles.sessionIconActive : styles.sessionIconDone,
-          ]}
+          style={[styles.dateBlock, isActive && styles.dateBlockActive]}
         >
-          <Ionicons
-            name={isActive ? 'car' : 'car-outline'}
-            size={18}
-            color={isActive ? colors.primaryDeep : colors.textSecondary}
-          />
+          <Text
+            style={[styles.dateDay, isActive && styles.dateTextActive]}
+          >
+            {dayOfMonth(item.checked_in_at)}
+          </Text>
+          <Text
+            style={[styles.dateWeekday, isActive && styles.dateTextActive]}
+          >
+            {weekdayShort(item.checked_in_at)}
+          </Text>
         </View>
 
-        <View style={styles.sessionInfo}>
+        <View style={styles.rowInfo}>
           <Text style={styles.spotName} numberOfLines={2}>
-            {item.parking_spots?.name ?? 'Parking location'}
+            {name}
           </Text>
 
-          <Text style={styles.sessionMeta} numberOfLines={1}>
-            {formatDate(item.checked_in_at)} · {timeRange}
+          <Text style={styles.rowMeta} numberOfLines={1}>
+            {timeRange} · {duration}
           </Text>
 
-          <Text style={styles.sessionMeta} numberOfLines={1}>
-            {formatDuration(item.duration_minutes, item.checked_in_at)}
-            {item.parking_spots?.address
-              ? ` · ${item.parking_spots.address}`
-              : ''}
-          </Text>
+          {address ? (
+            <Text style={styles.rowAddress} numberOfLines={1}>
+              {address}
+            </Text>
+          ) : null}
         </View>
 
-        <View style={styles.sessionRight}>
+        <View style={styles.rowRight}>
           <Text
             style={
               item.estimated_cost == null
@@ -344,30 +381,19 @@ export default function ParkingHistoryScreen() {
             {costText}
           </Text>
 
-          <View
-            style={[
-              styles.statusBadge,
-              isActive ? styles.statusBadgeActive : styles.statusBadgeDone,
-            ]}
-          >
-            <Text
-              style={[
-                styles.statusText,
-                isActive ? styles.statusTextActive : styles.statusTextDone,
-              ]}
-            >
-              {isActive ? 'Active' : 'Completed'}
-            </Text>
-          </View>
+          {isActive && (
+            <View style={styles.activeChip}>
+              <View style={styles.activeChipDot} />
+              <Text style={styles.activeChipText}>Active</Text>
+            </View>
+          )}
         </View>
       </View>
     );
   };
 
-  const renderSpendSummary = () => {
-    if (!spendSummary) return null;
-
-    const difference = spendSummary.month_over_month_diff;
+  const renderHero = () => {
+    const difference = spendSummary?.month_over_month_diff ?? 0;
     const trendIcon =
       difference > 0
         ? 'trending-up'
@@ -376,57 +402,88 @@ export default function ParkingHistoryScreen() {
           : 'remove';
 
     return (
-      <View style={styles.spendCard}>
-        <View style={styles.spendTop}>
-          <View style={styles.spendMain}>
-            <Text style={styles.overline}>THIS MONTH</Text>
+      <View style={styles.hero}>
+        {spendSummary && (
+          <View style={styles.heroTop}>
+            <View style={styles.heroHeadRow}>
+              <Text style={styles.overline}>THIS MONTH</Text>
 
-            <Text style={styles.spendTotal}>
+              <View style={styles.heroIcon}>
+                <Ionicons
+                  name="wallet-outline"
+                  size={17}
+                  color={colors.goldDeep}
+                />
+              </View>
+            </View>
+
+            <Text style={styles.heroTotal}>
               ₹{spendSummary.total_this_month.toFixed(2)}
             </Text>
 
-            <Text style={styles.spendSessions}>
-              {spendSummary.sessions_this_month} sessions this month
-            </Text>
-          </View>
+            <View style={styles.heroSubRow}>
+              <Text style={styles.heroSessions}>
+                {spendSummary.sessions_this_month} sessions this month
+              </Text>
 
-          <View style={styles.spendIcon}>
-            <Ionicons
-              name="wallet-outline"
-              size={18}
-              color={colors.goldDeep}
-            />
-          </View>
-        </View>
-
-        {spendSummary.total_last_month !== 0 && (
-          <View style={styles.comparisonRow}>
-            <Ionicons
-              name={trendIcon}
-              size={15}
-              color={colors.textSecondary}
-            />
-            <Text style={styles.monthComparison}>
-              {difference > 0
-                ? `Up ₹${difference.toFixed(2)} from last month`
-                : difference < 0
-                  ? `Down ₹${Math.abs(difference).toFixed(2)} from last month`
-                  : 'No change from last month'}
-            </Text>
+              {spendSummary.total_last_month !== 0 && (
+                <View style={styles.trendChip}>
+                  <Ionicons
+                    name={trendIcon}
+                    size={13}
+                    color={colors.textSecondary}
+                  />
+                  <Text style={styles.trendText}>
+                    {difference > 0
+                      ? `Up ₹${difference.toFixed(2)} from last month`
+                      : difference < 0
+                        ? `Down ₹${Math.abs(difference).toFixed(2)} from last month`
+                        : 'No change from last month'}
+                  </Text>
+                </View>
+              )}
+            </View>
           </View>
         )}
 
-        {spendSummary.area_breakdown.length > 0 && (
-          <>
-            <View style={styles.divider} />
+        {/* All-time stats */}
+        <View style={[styles.statRow, !spendSummary && styles.statRowAlone]}>
+          <View style={styles.stat}>
+            <Text style={styles.statLabel}>Total sessions</Text>
+            <Text style={styles.statValue}>{history.length}</Text>
+          </View>
 
-            <Text style={styles.areaTitle}>Spending by area</Text>
+          <View style={styles.statDivider} />
 
-            {spendSummary.area_breakdown.map((item, index) => (
-              <View
-                key={`${item.area}-${index}`}
-                style={styles.areaRow}
-              >
+          <View style={[styles.stat, styles.statRight]}>
+            <Text style={styles.statLabel}>Total spent</Text>
+            <Text style={styles.statValue}>₹{totalSpent.toFixed(2)}</Text>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const renderAreas = () => {
+    if (!spendSummary || spendSummary.area_breakdown.length === 0) {
+      return null;
+    }
+
+    const maxTotal = Math.max(
+      ...spendSummary.area_breakdown.map((item) => item.total),
+      0,
+    );
+
+    return (
+      <View style={styles.areaCard}>
+        <Text style={styles.areaTitle}>Spending by area</Text>
+
+        {spendSummary.area_breakdown.map((item, index) => {
+          const share = maxTotal > 0 ? item.total / maxTotal : 0;
+
+          return (
+            <View key={`${item.area}-${index}`} style={styles.areaItem}>
+              <View style={styles.areaRow}>
                 <Text style={styles.areaName} numberOfLines={1}>
                   {item.area}
                 </Text>
@@ -439,9 +496,18 @@ export default function ParkingHistoryScreen() {
                   ₹{item.total.toFixed(2)}
                 </Text>
               </View>
-            ))}
-          </>
-        )}
+
+              <View style={styles.areaTrack}>
+                <View
+                  style={[
+                    styles.areaBar,
+                    { width: `${Math.max(share * 100, 3)}%` },
+                  ]}
+                />
+              </View>
+            </View>
+          );
+        })}
       </View>
     );
   };
@@ -511,21 +577,9 @@ export default function ParkingHistoryScreen() {
             />
           }
         >
-          {renderSpendSummary()}
+          {renderHero()}
 
-          <View style={styles.summaryRow}>
-            <View style={styles.summaryCard}>
-              <Text style={styles.summaryLabel}>Total sessions</Text>
-              <Text style={styles.summaryValue}>{history.length}</Text>
-            </View>
-
-            <View style={styles.summaryCard}>
-              <Text style={styles.summaryLabel}>Total spent</Text>
-              <Text style={styles.summaryValue}>
-                ₹{totalSpent.toFixed(2)}
-              </Text>
-            </View>
-          </View>
+          {renderAreas()}
 
           {activeSessions > 0 && (
             <View style={styles.activeBanner}>
@@ -546,22 +600,20 @@ export default function ParkingHistoryScreen() {
               subtext="Your completed and active parking sessions will appear here."
             />
           ) : (
-            history.map((item, index) => {
-              const monthHeading = formatMonthHeading(item.checked_in_at);
-              const showMonthHeading =
-                index === 0 ||
-                monthHeading !==
-                  formatMonthHeading(history[index - 1].checked_in_at);
+            monthGroups.map((group) => (
+              <View key={group.heading}>
+                <Text style={styles.monthHeading}>{group.heading}</Text>
 
-              return (
-                <View key={item.id}>
-                  {showMonthHeading && (
-                    <Text style={styles.monthHeading}>{monthHeading}</Text>
-                  )}
-                  {renderSession(item)}
+                <View style={styles.group}>
+                  {group.items.map((item, index) => (
+                    <Fragment key={item.id}>
+                      {index > 0 && <View style={styles.rowDivider} />}
+                      {renderSession(item)}
+                    </Fragment>
+                  ))}
                 </View>
-              );
-            })
+              </View>
+            ))
           )}
         </ScrollView>
       )}
@@ -617,118 +669,161 @@ const createStyles = (colors: typeof lightColors) =>
       letterSpacing: letterSpacing.overline,
     },
 
-    // Monthly spending
-    spendCard: {
-      padding: spacing.md,
-      borderRadius: radius.xl,
+    // Hero: this month + all-time stats
+    hero: {
+      borderRadius: radius.xxl,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       backgroundColor: colors.surface,
-      marginBottom: 12,
+      ...shadow.md,
     },
-    spendTop: {
+    heroTop: {
+      paddingHorizontal: 20,
+      paddingTop: 18,
+      paddingBottom: spacing.md,
+    },
+    heroHeadRow: {
       flexDirection: 'row',
-      alignItems: 'flex-start',
+      alignItems: 'center',
       justifyContent: 'space-between',
-      gap: spacing.md,
     },
-    spendMain: {
-      flex: 1,
-      minWidth: 0,
-    },
-    spendTotal: {
-      color: colors.text,
-      fontSize: 26,
-      lineHeight: 32,
-      fontWeight: fontWeight.bold,
-      letterSpacing: letterSpacing.snug,
-      marginTop: 4,
-    },
-    spendSessions: {
-      color: colors.textSecondary,
-      fontSize: typography.caption,
-      lineHeight: typography.captionLineHeight,
-      marginTop: 2,
-    },
-    spendIcon: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
+    heroIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
       backgroundColor: colors.champagneSoft,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    comparisonRow: {
+    heroTotal: {
+      color: colors.text,
+      fontSize: typography.display + 4,
+      lineHeight: typography.displayLineHeight + 4,
+      fontWeight: fontWeight.bold,
+      letterSpacing: letterSpacing.tight,
+      fontVariant: ['tabular-nums'],
+      marginTop: 2,
+    },
+    heroSubRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginTop: 6,
+    },
+    heroSessions: {
+      color: colors.textSecondary,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
+    },
+    trendChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      marginTop: 10,
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: radius.pill,
+      backgroundColor: colors.surfaceMuted,
     },
-    monthComparison: {
+    trendText: {
       color: colors.textSecondary,
-      fontSize: 12.5,
+      fontSize: typography.caption,
+      lineHeight: typography.captionLineHeight,
       fontWeight: fontWeight.medium,
     },
-    divider: {
-      height: StyleSheet.hairlineWidth,
+    statRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 20,
+      paddingVertical: 14,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+    },
+    statRowAlone: {
+      borderTopWidth: 0,
+    },
+    stat: {
+      flex: 1,
+      gap: 2,
+    },
+    statRight: {
+      alignItems: 'flex-end',
+    },
+    statDivider: {
+      width: StyleSheet.hairlineWidth,
+      alignSelf: 'stretch',
       backgroundColor: colors.border,
-      marginVertical: 12,
+      marginHorizontal: spacing.md,
+    },
+    statLabel: {
+      color: colors.textSecondary,
+      fontSize: typography.caption,
+      lineHeight: typography.captionLineHeight,
+    },
+    statValue: {
+      color: colors.text,
+      fontSize: typography.headline,
+      lineHeight: typography.headlineLineHeight,
+      fontWeight: fontWeight.bold,
+      fontVariant: ['tabular-nums'],
+    },
+
+    // Spending by area
+    areaCard: {
+      marginTop: 12,
+      paddingHorizontal: 20,
+      paddingVertical: spacing.md,
+      borderRadius: radius.xl,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
     },
     areaTitle: {
       color: colors.text,
-      fontSize: typography.caption + 1,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
       fontWeight: fontWeight.semibold,
       marginBottom: 4,
+    },
+    areaItem: {
+      paddingVertical: 7,
+      gap: 7,
     },
     areaRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
-      paddingVertical: 5,
     },
     areaName: {
       flex: 1,
       color: colors.text,
-      fontSize: 13,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
     },
     areaSessions: {
       color: colors.textSecondary,
       fontSize: typography.caption,
+      lineHeight: typography.captionLineHeight,
     },
     areaTotal: {
       minWidth: 64,
       textAlign: 'right',
       color: colors.text,
-      fontSize: 13,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
       fontWeight: fontWeight.semibold,
+      fontVariant: ['tabular-nums'],
     },
-
-    // Summary tiles
-    summaryRow: {
-      flexDirection: 'row',
-      gap: 12,
-      marginBottom: 12,
+    areaTrack: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: colors.surfaceMuted,
+      overflow: 'hidden',
     },
-    summaryCard: {
-      flex: 1,
-      paddingHorizontal: spacing.md,
-      paddingVertical: 12,
-      borderRadius: radius.lg,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      backgroundColor: colors.surface,
-      gap: 2,
-    },
-    summaryLabel: {
-      color: colors.textSecondary,
-      fontSize: typography.caption,
-      lineHeight: typography.captionLineHeight,
-    },
-    summaryValue: {
-      color: colors.text,
-      fontSize: 20,
-      lineHeight: 26,
-      fontWeight: fontWeight.bold,
+    areaBar: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: colors.gold,
     },
 
     // Active banner
@@ -736,11 +831,11 @@ const createStyles = (colors: typeof lightColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
+      marginTop: 12,
       paddingHorizontal: spacing.md,
       paddingVertical: 10,
       borderRadius: radius.pill,
       backgroundColor: colors.primarySoft,
-      marginBottom: 12,
     },
     activeDot: {
       width: 7,
@@ -751,7 +846,7 @@ const createStyles = (colors: typeof lightColors) =>
     activeBannerText: {
       flex: 1,
       color: colors.primaryDeep,
-      fontSize: 13,
+      fontSize: typography.small - 1,
       fontWeight: fontWeight.semibold,
     },
 
@@ -762,7 +857,7 @@ const createStyles = (colors: typeof lightColors) =>
       lineHeight: typography.headlineLineHeight,
       fontWeight: fontWeight.bold,
       letterSpacing: letterSpacing.snug,
-      marginTop: spacing.sm,
+      marginTop: spacing.lg,
     },
     monthHeading: {
       color: colors.goldDeep,
@@ -773,82 +868,113 @@ const createStyles = (colors: typeof lightColors) =>
       marginTop: spacing.md,
       marginBottom: spacing.sm,
     },
-    sessionCard: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      gap: 12,
-      padding: 14,
-      borderRadius: radius.lg,
+    group: {
+      borderRadius: radius.xl,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       backgroundColor: colors.surface,
-      marginBottom: 10,
+      overflow: 'hidden',
     },
-    sessionIcon: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
+    row: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 14,
+      paddingHorizontal: ROW_PAD,
+      paddingVertical: 14,
+    },
+    rowDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
+      marginLeft: ROW_PAD + DATE_BLOCK + 14,
+    },
+    dateBlock: {
+      width: DATE_BLOCK,
+      paddingVertical: 6,
+      borderRadius: radius.md,
+      backgroundColor: colors.surfaceMuted,
       alignItems: 'center',
-      justifyContent: 'center',
     },
-    sessionIconActive: {
+    dateBlockActive: {
       backgroundColor: colors.primarySoft,
     },
-    sessionIconDone: {
-      backgroundColor: colors.surfaceMuted,
+    dateDay: {
+      color: colors.text,
+      fontSize: typography.headline,
+      lineHeight: 22,
+      fontWeight: fontWeight.bold,
+      fontVariant: ['tabular-nums'],
     },
-    sessionInfo: {
+    dateWeekday: {
+      color: colors.textSecondary,
+      fontSize: 10,
+      lineHeight: 13,
+      fontWeight: fontWeight.semibold,
+      letterSpacing: 0.8,
+    },
+    dateTextActive: {
+      color: colors.primaryDeep,
+    },
+    rowInfo: {
       flex: 1,
       minWidth: 0,
       gap: 3,
     },
     spotName: {
       color: colors.text,
-      fontSize: 15.5,
-      lineHeight: 20,
+      fontSize: typography.body - 0.5,
+      lineHeight: 21,
       fontWeight: fontWeight.semibold,
+      letterSpacing: letterSpacing.snug,
     },
-    sessionMeta: {
+    rowMeta: {
+      color: colors.textSecondary,
+      fontSize: typography.caption + 0.5,
+      lineHeight: 17,
+      fontVariant: ['tabular-nums'],
+    },
+    rowAddress: {
       color: colors.textSecondary,
       fontSize: typography.caption,
-      lineHeight: 17,
+      lineHeight: typography.captionLineHeight,
+      opacity: 0.85,
     },
-    sessionRight: {
+    rowRight: {
       alignItems: 'flex-end',
       gap: 6,
       maxWidth: 110,
+      paddingTop: 1,
     },
     cost: {
       color: colors.text,
-      fontSize: 16,
+      fontSize: typography.body,
       lineHeight: 20,
       fontWeight: fontWeight.bold,
+      fontVariant: ['tabular-nums'],
     },
     costMuted: {
       color: colors.textSecondary,
-      fontSize: 13,
+      fontSize: typography.small - 1,
       lineHeight: 20,
       fontWeight: fontWeight.medium,
     },
-    statusBadge: {
+    activeChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
       paddingHorizontal: 8,
       paddingVertical: 3,
       borderRadius: radius.pill,
-    },
-    statusBadgeActive: {
       backgroundColor: colors.primarySoft,
     },
-    statusBadgeDone: {
-      backgroundColor: colors.surfaceMuted,
+    activeChipDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.primary,
     },
-    statusText: {
+    activeChipText: {
+      color: colors.primaryDeep,
       fontSize: 11,
       fontWeight: fontWeight.semibold,
-    },
-    statusTextActive: {
-      color: colors.primaryDeep,
-    },
-    statusTextDone: {
-      color: colors.textSecondary,
     },
   });
