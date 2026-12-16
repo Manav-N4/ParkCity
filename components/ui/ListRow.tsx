@@ -82,7 +82,7 @@ export default function ListRow({
         {subtitle ? (
           <Text
             style={[styles.subtitle, { color: colors.textSecondary }]}
-            numberOfLines={1}
+            numberOfLines={2}
           >
             {subtitle}
           </Text>

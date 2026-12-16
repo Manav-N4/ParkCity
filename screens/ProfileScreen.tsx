@@ -815,15 +815,14 @@ export default function ProfileScreen() {
         // Skeleton rows in the shape of listing rows.
         <View style={styles.card} accessibilityLabel="Loading your listings">
           {[0, 1].map((i) => (
-            <View
-              key={i}
-              style={[styles.listingRow, i === 1 && styles.listingRowLast]}
-            >
-              <View style={styles.listingText}>
-                <SkeletonBlock width="65%" height={14} />
-                <SkeletonBlock width="45%" height={10} style={styles.skeletonGap} />
+            <View key={i}>
+              {i > 0 && <View style={styles.listingDivider} />}
+              <View style={styles.listingRow}>
+                <View style={styles.listingText}>
+                  <SkeletonBlock width="65%" height={14} />
+                  <SkeletonBlock width="45%" height={10} style={styles.skeletonGap} />
+                </View>
               </View>
-              <SkeletonBlock width={72} height={22} />
             </View>
           ))}
         </View>
@@ -838,38 +837,58 @@ export default function ProfileScreen() {
         </View>
       ) : (
         <View style={styles.card}>
-          {listings.map((spot) => (
-            <Pressable
-              key={spot.id}
-              onPress={() => navigation.navigate('SpotDetail', { spotId: spot.id })}
-              style={({ pressed }) => [
-                styles.listingRow,
-                pressed && { backgroundColor: colors.surfaceMuted },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${spot.name}`}
-            >
-              <View style={styles.listingText}>
-                <Text style={styles.listingName} numberOfLines={1}>
-                  {spot.name}
-                </Text>
-                {spot.address && (
-                  <Text style={styles.listingAddress} numberOfLines={1}>
-                    {spot.address}
-                  </Text>
-                )}
+          {listings.map((spot, index) => {
+            const isPending = spot.ownership_status === 'pending'
+
+            return (
+              <View key={spot.id}>
+                {index > 0 && <View style={styles.listingDivider} />}
+                <Pressable
+                  onPress={() =>
+                    navigation.navigate('SpotDetail', { spotId: spot.id })
+                  }
+                  style={({ pressed }) => [
+                    styles.listingRow,
+                    pressed && { backgroundColor: colors.surfaceMuted },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${spot.name}${isPending ? ', pending review' : ''}`}
+                >
+                  <View style={styles.listingText}>
+                    <Text style={styles.listingName} numberOfLines={1}>
+                      {spot.name}
+                    </Text>
+
+                    {(isPending || !!spot.address) && (
+                      <Text style={styles.listingMeta} numberOfLines={1}>
+                        {isPending && (
+                          <Text style={styles.pendingText}>Pending review</Text>
+                        )}
+                        {isPending && spot.address ? '  ·  ' : ''}
+                        {spot.address ?? ''}
+                      </Text>
+                    )}
+                  </View>
+
+                  {!isPending && (
+                    <VerificationBadge tier={spot.verification_tier} />
+                  )}
+                  <Ionicons
+                    name="chevron-forward"
+                    size={18}
+                    color={colors.textSecondary}
+                  />
+                </Pressable>
               </View>
+            )
+          })}
 
-              {spot.ownership_status === 'pending' ? (
-                <View style={styles.pendingChip}>
-                  <Text style={styles.pendingChipText}>Pending review</Text>
-                </View>
-              ) : (
-                <VerificationBadge tier={spot.verification_tier} />
-              )}
-            </Pressable>
-          ))}
+        </View>
+      )}
 
+      {/* Listing actions, in their own card */}
+      {!listingsLoading && listings.length > 0 && (
+        <View style={[styles.card, styles.listingActions]}>
           <ListRow
             icon="add-circle-outline"
             label="Add another spot"
@@ -1117,11 +1136,27 @@ const createStyles = (colors: typeof lightColors) =>
     listingRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.sm,
+      gap: 14,
       paddingHorizontal: spacing.md,
-      paddingVertical: 14,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: colors.border,
+      paddingVertical: 13,
+    },
+    listingDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
+      marginLeft: spacing.md,
+    },
+    listingMeta: {
+      marginTop: 2,
+      color: colors.textSecondary,
+      fontSize: typography.small - 1,
+      lineHeight: 18,
+    },
+    pendingText: {
+      color: colors.goldDeep,
+      fontWeight: fontWeight.medium,
+    },
+    listingActions: {
+      marginTop: 12,
     },
     listingText: {
       flex: 1,
@@ -1133,24 +1168,7 @@ const createStyles = (colors: typeof lightColors) =>
       lineHeight: typography.bodyLineHeight,
       fontWeight: fontWeight.semibold,
     },
-    listingAddress: {
-      color: colors.textSecondary,
-      fontSize: typography.caption,
-      lineHeight: typography.captionLineHeight,
-      marginTop: 2,
-    },
-    pendingChip: {
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: radius.pill,
-      backgroundColor: colors.champagneSoft,
-    },
-    pendingChipText: {
-      color: colors.goldDeep,
-      fontSize: typography.overline,
-      lineHeight: typography.overlineLineHeight,
-      fontWeight: fontWeight.semibold,
-    },
+
     // Vehicles
     vehicleRow: {
       // The plate's focus ring adds 5px, so this lines the plate up with
@@ -1302,9 +1320,6 @@ const createStyles = (colors: typeof lightColors) =>
       gap: 14,
       paddingHorizontal: spacing.md,
       paddingVertical: 19,
-    },
-    listingRowLast: {
-      borderBottomWidth: 0,
     },
     // Sign out + version
     signOutCard: {

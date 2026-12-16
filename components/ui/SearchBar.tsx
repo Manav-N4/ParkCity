@@ -1,6 +1,9 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
   FlatList,
   Pressable,
   StyleSheet,
@@ -31,11 +34,95 @@ type SearchBarProps = {
     sessionToken: string
   ) => void;
   placeholder?: string;
+  // Example searches cycled in the empty field, e.g. ["MG Road", "Airport"],
+  // shown as: Search "MG Road". Without hints the static placeholder shows.
+  hints?: string[];
 };
+
+const HINT_INTERVAL_MS = 2600;
+const HINT_SLIDE = 18;
+
+/**
+ * Placeholder that cycles through example searches with a short slide,
+ * like the search fields in Blinkit or Zepto. Display only.
+ */
+function RotatingHint({ hints, color }: { hints: string[]; color: string }) {
+  const [index, setIndex] = useState(0);
+  const slide = useRef(new Animated.Value(0)).current;
+  const [reduceMotion, setReduceMotion] = useState(false);
+
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then(setReduceMotion)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (hints.length < 2) return;
+
+    const timer = setInterval(() => {
+      if (reduceMotion) {
+        setIndex((i) => (i + 1) % hints.length);
+        return;
+      }
+
+      // Slide the current word up and out, swap, slide the next one in.
+      Animated.timing(slide, {
+        toValue: -1,
+        duration: 220,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }).start(() => {
+        setIndex((i) => (i + 1) % hints.length);
+        slide.setValue(1);
+        Animated.timing(slide, {
+          toValue: 0,
+          duration: 260,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }).start();
+      });
+    }, HINT_INTERVAL_MS);
+
+    return () => clearInterval(timer);
+  }, [hints.length, reduceMotion, slide]);
+
+  const wordStyle = {
+    opacity: slide.interpolate({
+      inputRange: [-1, 0, 1],
+      outputRange: [0, 1, 0],
+    }),
+    transform: [
+      {
+        translateY: slide.interpolate({
+          inputRange: [-1, 1],
+          outputRange: [-HINT_SLIDE, HINT_SLIDE],
+        }),
+      },
+    ],
+  };
+
+  return (
+    <View style={styles.hint} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+      <Text style={[styles.hintText, { color }]} numberOfLines={1}>
+        Search{' '}
+      </Text>
+      <View style={styles.hintWordClip}>
+        <Animated.Text
+          style={[styles.hintText, { color }, wordStyle]}
+          numberOfLines={1}
+        >
+          “{hints[index]}”
+        </Animated.Text>
+      </View>
+    </View>
+  );
+}
 
 export default function SearchBar({
   onSelectSuggestion,
   placeholder = 'Search a destination or area',
+  hints,
 }: SearchBarProps) {
   const { colors } = useTheme();
   const [searchText, setSearchText] = useState('');
@@ -102,6 +189,8 @@ export default function SearchBar({
     setSuggestions([]);
   };
 
+  const showHints = !!hints && hints.length > 0 && searchText.length === 0;
+
   const showSuggestions =
     isFocused &&
     searchText.trim().length > 0 &&
@@ -120,27 +209,32 @@ export default function SearchBar({
         ]}
       >
         <Ionicons
-          name="search-outline"
+          name="search"
           size={size.iconMedium}
-          color={colors.goldDeep}
+          color={colors.text}
         />
 
-        <TextInput
-          style={[styles.input, { color: colors.text }]}
-          placeholder={placeholder}
-          placeholderTextColor={colors.textSecondary}
-          value={searchText}
-          onChangeText={setSearchText}
-          onFocus={() => {
-            setIsFocused(true);
-            setHasFocus(true);
-          }}
-          onBlur={() => setHasFocus(false)}
-          autoCapitalize="words"
-          autoCorrect={false}
-          returnKeyType="search"
-          accessibilityLabel="Search a destination"
-        />
+        <View style={styles.inputWrap}>
+          {showHints && (
+            <RotatingHint hints={hints} color={colors.textSecondary} />
+          )}
+          <TextInput
+            style={[styles.input, { color: colors.text }]}
+            placeholder={showHints ? '' : placeholder}
+            placeholderTextColor={colors.textSecondary}
+            value={searchText}
+            onChangeText={setSearchText}
+            onFocus={() => {
+              setIsFocused(true);
+              setHasFocus(true);
+            }}
+            onBlur={() => setHasFocus(false)}
+            autoCapitalize="words"
+            autoCorrect={false}
+            returnKeyType="search"
+            accessibilityLabel="Search a destination"
+          />
+        </View>
 
         {searchText.length > 0 && (
           <Pressable
@@ -222,23 +316,44 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   inputContainer: {
-    minHeight: 54,
+    minHeight: 52,
     paddingHorizontal: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm + 2,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.lg,
     ...shadow.sm,
   },
   inputContainerFocused: {
     borderWidth: 1.5,
   },
-  input: {
+  inputWrap: {
     flex: 1,
     minWidth: 0,
+    justifyContent: 'center',
+  },
+  input: {
+    minWidth: 0,
     paddingVertical: spacing.sm,
+    // Android adds side padding by default; zero it so typed text lines
+    // up with the rotating hint.
+    paddingHorizontal: 0,
     fontSize: typography.body,
+  },
+  hint: {
+    ...StyleSheet.absoluteFill,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  hintWordClip: {
+    flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+  },
+  hintText: {
+    fontSize: typography.body,
+    lineHeight: 22,
   },
   clearButton: {
     alignItems: 'center',
