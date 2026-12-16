@@ -14,6 +14,7 @@ import {
   RefreshControl,
 } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
+import Constants from 'expo-constants'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
@@ -37,7 +38,8 @@ import { supabase } from '../lib/supabase'
 import { isAdminEmail } from '../lib/adminAccess'
 import { useKeyboardAwareScroll } from '../hooks/useKeyboardAwareScroll'
 import VerificationBadge from '../components/VerificationBadge'
-import SkeletonCard from '../components/ui/SkeletonCard'
+import SkeletonBlock from '../components/ui/SkeletonBlock'
+import InlineEmptyState from '../components/ui/InlineEmptyState'
 import ListRow from '../components/ui/ListRow'
 import PrimaryButton from '../components/ui/PrimaryButton'
 import type { VerificationTier } from '../types/parking'
@@ -70,6 +72,10 @@ type Profile = {
 }
 
 const AVATAR_SIZE = 88
+
+// App version from app config (app.json "version"), never hardcoded.
+const APP_VERSION =
+  Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? null
 // Limits mirror the server (backend/routes/user.js, migration 033).
 const NAME_MAX = 100
 const ADDRESS_MAX = 300
@@ -489,7 +495,7 @@ export default function ProfileScreen() {
         <View style={styles.titleActions}>
           <Pressable
             onPress={() => navigation.navigate('ScanQR')}
-            style={({ pressed }) => [styles.titleIcon, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.titleIcon, pressed && styles.pressIn]}
             accessibilityRole="button"
             accessibilityLabel="Scan a ParkCity QR code"
             hitSlop={6}
@@ -498,7 +504,7 @@ export default function ProfileScreen() {
           </Pressable>
           <Pressable
             onPress={() => navigation.navigate('ProfileTicket')}
-            style={({ pressed }) => [styles.titleIcon, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.titleIcon, pressed && styles.pressIn]}
             accessibilityRole="button"
             accessibilityLabel="My ParkCity ticket"
             hitSlop={6}
@@ -510,12 +516,22 @@ export default function ProfileScreen() {
 
       {/* Avatar + Name */}
       <View style={styles.headerCard}>
+        {loading ? (
+          // Skeleton in the shape of the header while the profile loads.
+          <View style={styles.headerSkeleton} accessibilityLabel="Loading profile">
+            <SkeletonBlock width={AVATAR_SIZE} height={AVATAR_SIZE} />
+            <SkeletonBlock width={160} height={20} style={styles.skeletonGapLg} />
+            <SkeletonBlock width={190} height={12} style={styles.skeletonGap} />
+            <SkeletonBlock width={110} height={10} style={styles.skeletonGap} />
+          </View>
+        ) : (
+        <>
         <Pressable
           onPress={() => void changeAvatar()}
           disabled={avatarLoading}
           accessibilityRole="button"
           accessibilityLabel="Change profile photo"
-          style={({ pressed }) => [styles.avatarWrap, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.avatarWrap, pressed && styles.pressIn]}
         >
           {avatarLoading ? (
             <View style={[styles.avatar, styles.avatarPlaceholder]}>
@@ -525,9 +541,7 @@ export default function ProfileScreen() {
             <Image source={{ uri: profile.avatar_url }} style={styles.avatar} />
           ) : (
             <View style={[styles.avatar, styles.avatarPlaceholder]}>
-              <Text style={styles.avatarInitial}>
-                {loading ? '' : initials}
-              </Text>
+              <Text style={styles.avatarInitial}>{initials}</Text>
             </View>
           )}
 
@@ -550,7 +564,7 @@ export default function ProfileScreen() {
             <Pressable
               onPress={() => void saveName()}
               disabled={savingName}
-              style={({ pressed }) => [styles.saveButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.saveButton, pressed && styles.pressIn]}
               accessibilityRole="button"
               accessibilityLabel="Save name"
               accessibilityState={{ busy: savingName, disabled: savingName }}
@@ -565,13 +579,13 @@ export default function ProfileScreen() {
         ) : (
           <Pressable
             onPress={startEditingName}
-            style={({ pressed }) => [styles.nameRow, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.nameRow, pressed && styles.pressIn]}
             accessibilityRole="button"
             accessibilityLabel="Edit your name"
             hitSlop={6}
           >
             <Text style={styles.name} numberOfLines={2}>
-              {loading ? 'Loading…' : (profile?.name ?? 'Your Name')}
+              {profile?.name}
             </Text>
             <Ionicons
               name="create-outline"
@@ -594,16 +608,31 @@ export default function ProfileScreen() {
             })}
           </Text>
         )}
+        </>
+        )}
       </View>
 
-      {/* My Vehicles */}
-      <Text style={styles.sectionLabel}>MY VEHICLES</Text>
+      {/* My vehicles */}
+      <Text style={styles.sectionLabel}>My vehicles</Text>
 
       <View style={styles.card}>
-        {vehicles.length === 0 ? (
-          <Text style={[styles.emptyText, styles.vehiclesEmpty]}>
-            No vehicles saved yet.
-          </Text>
+        {loading ? (
+          // Skeleton in the shape of a plate and its actions.
+          <View style={styles.vehicleSkeleton} accessibilityLabel="Loading vehicles">
+            <SkeletonBlock width="100%" height={64} radius={radius.md} />
+            <View style={styles.vehicleSkeletonFooter}>
+              <SkeletonBlock width={110} height={12} />
+              <SkeletonBlock width={60} height={12} />
+            </View>
+          </View>
+        ) : vehicles.length === 0 ? (
+          <InlineEmptyState
+            icon="car-outline"
+            message="You haven't added a vehicle yet."
+            actionLabel="Add vehicle"
+            onAction={() => setAddVehicleOpen(true)}
+            disabled={busyVehicleId !== null}
+          />
         ) : (
           vehicles.map((vehicle) => {
             const isBusy = busyVehicleId === vehicle.id
@@ -642,7 +671,7 @@ export default function ProfileScreen() {
                       accessibilityLabel={`Make ${plateName} your primary vehicle`}
                       style={({ pressed }) => [
                         styles.vehicleAction,
-                        pressed && styles.pressed,
+                        pressed && styles.pressIn,
                         actionsDisabled && !isBusy && styles.vehicleActionDisabled,
                       ]}
                     >
@@ -661,7 +690,7 @@ export default function ProfileScreen() {
                       accessibilityLabel={`Remove ${plateName}`}
                       style={({ pressed }) => [
                         styles.vehicleAction,
-                        pressed && styles.pressed,
+                        pressed && styles.pressIn,
                         actionsDisabled && styles.vehicleActionDisabled,
                       ]}
                     >
@@ -674,7 +703,8 @@ export default function ProfileScreen() {
           })
         )}
 
-        {vehicles.length < MAX_VEHICLES && (
+        {/* The empty state has its own "Add vehicle" action. */}
+        {!loading && vehicles.length > 0 && vehicles.length < MAX_VEHICLES && (
           <ListRow
             icon="add-circle-outline"
             label="Add vehicle"
@@ -685,10 +715,15 @@ export default function ProfileScreen() {
       </View>
 
       {/* Address */}
-      <Text style={styles.sectionLabel}>ADDRESS</Text>
+      <Text style={styles.sectionLabel}>Address</Text>
 
       <View style={styles.card}>
-        {editingAddress ? (
+        {loading ? (
+          <View style={styles.rowSkeleton} accessibilityLabel="Loading address">
+            <SkeletonBlock width={22} height={22} />
+            <SkeletonBlock width="60%" height={14} />
+          </View>
+        ) : editingAddress ? (
           <View style={styles.addressEdit}>
             <View style={styles.addressEditHeader}>
               <Text style={styles.addressEditLabel}>
@@ -751,7 +786,7 @@ export default function ProfileScreen() {
             }
           >
             <View style={styles.addressIcon}>
-              <Ionicons name="home-outline" size={18} color={colors.primaryDeep} />
+              <Ionicons name="home-outline" size={21} color={colors.text} />
             </View>
             <View style={styles.addressText}>
               <Text
@@ -773,62 +808,90 @@ export default function ProfileScreen() {
         )}
       </View>
 
-      {/* My Listings */}
-      <Text style={styles.sectionLabel}>MY LISTINGS</Text>
+      {/* My listings */}
+      <Text style={styles.sectionLabel}>My listings</Text>
 
       {listingsLoading ? (
-        <View>
-          <SkeletonCard />
-          <SkeletonCard />
+        // Skeleton rows in the shape of listing rows.
+        <View style={styles.card} accessibilityLabel="Loading your listings">
+          {[0, 1].map((i) => (
+            <View key={i}>
+              {i > 0 && <View style={styles.listingDivider} />}
+              <View style={styles.listingRow}>
+                <View style={styles.listingText}>
+                  <SkeletonBlock width="65%" height={14} />
+                  <SkeletonBlock width="45%" height={10} style={styles.skeletonGap} />
+                </View>
+              </View>
+            </View>
+          ))}
         </View>
       ) : listings.length === 0 ? (
         <View style={styles.card}>
-          <Text style={styles.emptyText}>
-            You haven't listed any parking spots yet.
-          </Text>
-          <ListRow
-            icon="add-circle-outline"
-            label="List a Parking Spot"
-            onPress={() => navigation.navigate('CreateListing')}
+          <InlineEmptyState
+            icon="business-outline"
+            message="You haven't listed a parking spot yet."
+            actionLabel="List a parking spot"
+            onAction={() => navigation.navigate('CreateListing')}
           />
         </View>
       ) : (
         <View style={styles.card}>
-          {listings.map((spot) => (
-            <Pressable
-              key={spot.id}
-              onPress={() => navigation.navigate('SpotDetail', { spotId: spot.id })}
-              style={({ pressed }) => [
-                styles.listingRow,
-                pressed && { backgroundColor: colors.surfaceMuted },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${spot.name}`}
-            >
-              <View style={styles.listingText}>
-                <Text style={styles.listingName} numberOfLines={1}>
-                  {spot.name}
-                </Text>
-                {spot.address && (
-                  <Text style={styles.listingAddress} numberOfLines={1}>
-                    {spot.address}
-                  </Text>
-                )}
+          {listings.map((spot, index) => {
+            const isPending = spot.ownership_status === 'pending'
+
+            return (
+              <View key={spot.id}>
+                {index > 0 && <View style={styles.listingDivider} />}
+                <Pressable
+                  onPress={() =>
+                    navigation.navigate('SpotDetail', { spotId: spot.id })
+                  }
+                  style={({ pressed }) => [
+                    styles.listingRow,
+                    pressed && { backgroundColor: colors.surfaceMuted },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${spot.name}${isPending ? ', pending review' : ''}`}
+                >
+                  <View style={styles.listingText}>
+                    <Text style={styles.listingName} numberOfLines={1}>
+                      {spot.name}
+                    </Text>
+
+                    {(isPending || !!spot.address) && (
+                      <Text style={styles.listingMeta} numberOfLines={1}>
+                        {isPending && (
+                          <Text style={styles.pendingText}>Pending review</Text>
+                        )}
+                        {isPending && spot.address ? '  ·  ' : ''}
+                        {spot.address ?? ''}
+                      </Text>
+                    )}
+                  </View>
+
+                  {!isPending && (
+                    <VerificationBadge tier={spot.verification_tier} />
+                  )}
+                  <Ionicons
+                    name="chevron-forward"
+                    size={18}
+                    color={colors.textSecondary}
+                  />
+                </Pressable>
               </View>
+            )
+          })}
 
-              {spot.ownership_status === 'pending' ? (
-                <View style={styles.pendingChip}>
-                  <Text style={styles.pendingChipText}>Pending review</Text>
-                </View>
-              ) : (
-                <VerificationBadge tier={spot.verification_tier} />
-              )}
-            </Pressable>
-          ))}
+        </View>
+      )}
 
+      {/* Listing actions, in their own card */}
+      {!listingsLoading && listings.length > 0 && (
+        <View style={[styles.card, styles.listingActions]}>
           <ListRow
             icon="add-circle-outline"
-            label="Add Another Spot"
+            label="Add another spot"
             onPress={() => navigation.navigate('CreateListing')}
             showDivider
           />
@@ -842,8 +905,8 @@ export default function ProfileScreen() {
         </View>
       )}
 
-      {/* Account actions */}
-      <Text style={styles.sectionLabel}>ACCOUNT</Text>
+      {/* Account */}
+      <Text style={styles.sectionLabel}>Account</Text>
 
       <View style={styles.card}>
         <ListRow
@@ -855,29 +918,45 @@ export default function ProfileScreen() {
 
         <ListRow
           icon="shield-checkmark-outline"
-          label="Privacy & Legal"
+          label="Privacy & legal"
           onPress={() => navigation.navigate('Legal')}
-          showDivider={isAdmin}
         />
-
-        {isAdmin && (
-          <ListRow
-            icon="card-outline"
-            label="Merchant Payments"
-            subtitle="Admin only"
-            onPress={() => navigation.navigate('AdminPayments')}
-          />
-        )}
       </View>
 
-      <PrimaryButton
-        title="Sign Out"
-        variant="destructiveOutline"
-        onPress={signOut}
-        loading={signingOut}
-        disabled={signingOut}
-        style={styles.signOutButton}
-      />
+      {/* Admin: shown only to admins. This only hides it in the app; the
+          payments endpoint enforces admin access on the server
+          (backend/middleware/requireAdmin.js). */}
+      {isAdmin && (
+        <>
+          <Text style={styles.sectionLabel}>Admin</Text>
+
+          <View style={styles.card}>
+            <ListRow
+              icon="card-outline"
+              label="Merchant payments"
+              subtitle="Create payment links"
+              onPress={() => navigation.navigate('AdminPayments')}
+            />
+          </View>
+        </>
+      )}
+
+      {/* Sign out: a quiet row at the bottom (confirmation dialog in signOut) */}
+      <View style={[styles.card, styles.signOutCard]}>
+        <ListRow
+          icon="log-out-outline"
+          label="Sign out"
+          subtitle={signingOut ? 'Signing out…' : undefined}
+          onPress={signOut}
+          destructive
+          showChevron={false}
+          disabled={signingOut}
+        />
+      </View>
+
+      {!!APP_VERSION && (
+        <Text style={styles.versionFooter}>ParkCity v{APP_VERSION}</Text>
+      )}
 
       <AddVehicleSheet
         visible={addVehicleOpen}
@@ -901,8 +980,9 @@ const createStyles = (colors: typeof lightColors) =>
     container: {
       paddingHorizontal: spacing.lg,
     },
-    pressed: {
-      opacity: 0.75,
+    // Buttons and tiles press in slightly; rows use a soft highlight.
+    pressIn: {
+      transform: [{ scale: 0.97 }],
     },
     titleRow: {
       flexDirection: 'row',
@@ -964,7 +1044,8 @@ const createStyles = (colors: typeof lightColors) =>
     },
     avatarInitial: {
       color: colors.goldDeep,
-      fontSize: 32,
+      fontSize: typography.display,
+      lineHeight: typography.displayLineHeight,
       fontWeight: fontWeight.bold,
     },
     cameraBadge: {
@@ -989,8 +1070,8 @@ const createStyles = (colors: typeof lightColors) =>
     name: {
       flexShrink: 1,
       color: colors.text,
-      fontSize: 21,
-      lineHeight: 27,
+      fontSize: typography.headline,
+      lineHeight: typography.headlineLineHeight,
       fontWeight: fontWeight.bold,
       textAlign: 'center',
     },
@@ -1009,7 +1090,7 @@ const createStyles = (colors: typeof lightColors) =>
       borderColor: colors.primary,
       backgroundColor: colors.surface,
       color: colors.text,
-      fontSize: 17,
+      fontSize: typography.body,
     },
     saveButton: {
       minHeight: 46,
@@ -1021,7 +1102,7 @@ const createStyles = (colors: typeof lightColors) =>
     },
     saveButtonText: {
       color: colors.white,
-      fontSize: 15,
+      fontSize: typography.body,
       fontWeight: fontWeight.semibold,
     },
     email: {
@@ -1038,10 +1119,9 @@ const createStyles = (colors: typeof lightColors) =>
     // Sections
     sectionLabel: {
       color: colors.goldDeep,
-      fontSize: typography.overline,
-      lineHeight: typography.overlineLineHeight,
-      fontWeight: fontWeight.bold,
-      letterSpacing: letterSpacing.overline,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
+      fontWeight: fontWeight.semibold,
       marginTop: spacing.lg,
       marginBottom: spacing.sm,
       marginLeft: spacing.xs,
@@ -1053,21 +1133,30 @@ const createStyles = (colors: typeof lightColors) =>
       backgroundColor: colors.surface,
       overflow: 'hidden',
     },
-    emptyText: {
-      color: colors.textSecondary,
-      fontSize: typography.small,
-      lineHeight: typography.smallLineHeight,
-      paddingHorizontal: spacing.md,
-      paddingTop: 14,
-    },
     listingRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.sm,
+      gap: 14,
       paddingHorizontal: spacing.md,
-      paddingVertical: 14,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: colors.border,
+      paddingVertical: 13,
+    },
+    listingDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
+      marginLeft: spacing.md,
+    },
+    listingMeta: {
+      marginTop: 2,
+      color: colors.textSecondary,
+      fontSize: typography.small - 1,
+      lineHeight: 18,
+    },
+    pendingText: {
+      color: colors.goldDeep,
+      fontWeight: fontWeight.medium,
+    },
+    listingActions: {
+      marginTop: 12,
     },
     listingText: {
       flex: 1,
@@ -1075,31 +1164,12 @@ const createStyles = (colors: typeof lightColors) =>
     },
     listingName: {
       color: colors.text,
-      fontSize: 15,
-      lineHeight: 20,
+      fontSize: typography.body,
+      lineHeight: typography.bodyLineHeight,
       fontWeight: fontWeight.semibold,
     },
-    listingAddress: {
-      color: colors.textSecondary,
-      fontSize: typography.caption,
-      lineHeight: 17,
-      marginTop: 2,
-    },
-    pendingChip: {
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: radius.pill,
-      backgroundColor: colors.champagneSoft,
-    },
-    pendingChipText: {
-      color: colors.goldDeep,
-      fontSize: 11,
-      fontWeight: fontWeight.semibold,
-    },
+
     // Vehicles
-    vehiclesEmpty: {
-      paddingBottom: spacing.sm,
-    },
     vehicleRow: {
       // The plate's focus ring adds 5px, so this lines the plate up with
       // the card's 16px content inset.
@@ -1124,7 +1194,8 @@ const createStyles = (colors: typeof lightColors) =>
     },
     primaryText: {
       color: colors.primaryDeep,
-      fontSize: 13.5,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
       fontWeight: fontWeight.semibold,
     },
     vehicleAction: {
@@ -1136,12 +1207,14 @@ const createStyles = (colors: typeof lightColors) =>
     },
     makePrimaryText: {
       color: colors.primaryDeep,
-      fontSize: 13.5,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
       fontWeight: fontWeight.semibold,
     },
     removeText: {
       color: colors.errorText,
-      fontSize: 13.5,
+      fontSize: typography.small,
+      lineHeight: typography.smallLineHeight,
       fontWeight: fontWeight.semibold,
     },
 
@@ -1156,10 +1229,8 @@ const createStyles = (colors: typeof lightColors) =>
     addressIcon: {
       width: 36,
       height: 36,
-      borderRadius: 18,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: colors.primarySoft,
     },
     addressText: {
       flex: 1,
@@ -1167,13 +1238,13 @@ const createStyles = (colors: typeof lightColors) =>
     },
     addressValue: {
       color: colors.text,
-      fontSize: 15,
-      lineHeight: 21,
+      fontSize: typography.body,
+      lineHeight: typography.bodyLineHeight,
     },
     addressAdd: {
       color: colors.text,
-      fontSize: 15,
-      lineHeight: 21,
+      fontSize: typography.body,
+      lineHeight: typography.bodyLineHeight,
       fontWeight: fontWeight.semibold,
     },
     addressOptional: {
@@ -1192,7 +1263,7 @@ const createStyles = (colors: typeof lightColors) =>
     },
     addressEditLabel: {
       color: colors.text,
-      fontSize: 14,
+      fontSize: typography.small,
       fontWeight: fontWeight.semibold,
     },
     addressCounter: {
@@ -1208,7 +1279,7 @@ const createStyles = (colors: typeof lightColors) =>
       borderColor: colors.textSecondary,
       backgroundColor: colors.surface,
       color: colors.text,
-      fontSize: 16,
+      fontSize: typography.body,
       textAlignVertical: 'top',
     },
     addressHint: {
@@ -1225,9 +1296,40 @@ const createStyles = (colors: typeof lightColors) =>
       flex: 1,
     },
 
-    signOutButton: {
-      marginTop: spacing.lg,
-      // Solid surface so the red label keeps AA contrast (ivory alone is 4.3:1).
-      backgroundColor: colors.surface,
+    // Skeletons
+    headerSkeleton: {
+      alignItems: 'center',
+    },
+    skeletonGap: {
+      marginTop: spacing.sm,
+    },
+    skeletonGapLg: {
+      marginTop: spacing.md,
+    },
+    vehicleSkeleton: {
+      padding: spacing.md,
+    },
+    vehicleSkeletonFooter: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginTop: spacing.md,
+    },
+    rowSkeleton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 14,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 19,
+    },
+    // Sign out + version
+    signOutCard: {
+      marginTop: spacing.xl,
+    },
+    versionFooter: {
+      marginTop: spacing.md,
+      color: colors.textSecondary,
+      fontSize: typography.caption,
+      lineHeight: typography.captionLineHeight,
+      textAlign: 'center',
     },
   })
